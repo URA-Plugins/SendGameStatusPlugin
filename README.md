@@ -47,7 +47,7 @@
 
 启动时只登记遗留回合帧，继续原局时不提前归档。finish 只处理响应指定的育成 ID，重复或迟到的 finish 不触发其他局的切换归档。插件退出或卸载不打包。已有完整包和旧 `records/` 归档不重打。
 
-包内保存回合帧、终局帧和存在的 `game<育成ID>_ai-decision.json`。可用时按育成 ID 从 EventLogger 的 `card_event.json` 读取单局事件，写为 `game<育成ID>_events.json`。若 `PluginData/SkillTipsResponseAnalyzer/game<育成ID>.json` 存在且内含相同的 `charaId`，将其收录为 `game<育成ID>_skillplan.json`。
+包内保存回合帧、终局帧和存在的 `game<育成ID>_ai-decision.json`。可用时按育成 ID 从 EventLogger 的内存快照（`CurrentRun`/`LastRun`）读取单局事件，写为 `game<育成ID>_events.json`。若 `PluginData/SkillTipsResponseAnalyzer/game<育成ID>.json` 存在且内含相同的 `charaId`，将其收录为 `game<育成ID>_skillplan.json`。
 
 续玩时校验分段包的育成 ID 和完整性。同回合旧帧保留，新帧按序号追加。终局、事件、AI 标记和技能建议等单份数据使用最新内容。终局帧的 `review` 是写入时的摘要，包内 `game<育成ID>_pack.json` 则按最终条目计算回合范围、帧数、缺失回合、终局帧及跨插件数据是否存在，并记录读档时间线、版本、打包原因和时间。
 

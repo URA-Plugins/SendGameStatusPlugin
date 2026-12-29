@@ -41,6 +41,36 @@ namespace SendGameStatusPlugin
         public int[] upper = new int[7];
     }
 
+    /// <summary>
+    /// 本局最近一次玩家动作，协议原值的定长子集（与终局帧 <c>actions[]</c> 元素同构）。
+    /// 只透传原值，不做 train / rest / race 语义分类——那套口径在消费端
+    /// （review 的 <c>decisions()</c>）已有一份，插件再实现会漂移。
+    /// 与当前动作无关的字段为 null，序列化时跳过。
+    /// </summary>
+    public class PlayerActionFrame
+    {
+        /// <summary>动作所属回合（0 基，与文件名 / <c>baseGame.turn</c> 同口径）。</summary>
+        public int turn;
+        /// <summary>端点尾段短名：<c>exec_command</c> / <c>check_event</c> / <c>race_entry</c>。</summary>
+        public string endpoint = "";
+        /// <summary><c>exec_command</c> 的 <c>command_type</c> 原值。</summary>
+        public int? commandType;
+        /// <summary><c>exec_command</c> 的 <c>command_id</c> 原值（训练 101–106、稽古 5101–5105 等）。</summary>
+        public int? commandId;
+        /// <summary><c>exec_command</c> 的 <c>command_group_id</c> 原值。</summary>
+        public int? commandGroupId;
+        /// <summary><c>exec_command</c> 的 <c>select_id</c> 原值。</summary>
+        public int? selectId;
+        /// <summary>动作前体力（协议 <c>current_vital</c>）。</summary>
+        public int? currentVital;
+        /// <summary><c>race_entry</c> 的 <c>program_id</c> 原值。</summary>
+        public int? programId;
+        /// <summary><c>check_event</c> 的 <c>event_id</c> 原值。</summary>
+        public int? eventId;
+        /// <summary><c>check_event</c> 的 <c>choice_number</c> 原值（单选项自动事件已被过滤）。</summary>
+        public int? choiceNumber;
+    }
+
     public class GameStatusSend_Base<T>
     where T : PersonBase, new()
     {
@@ -56,6 +86,16 @@ namespace SendGameStatusPlugin
 
         public int[] fiveStatus;//五维属性，1200以上不减半
         public int[] fiveStatusLimit;//五维属性上限，1200以上不减半
+
+        /// <summary>场地适性：草 / 泥。协议原值 1–8（G/F/E/D/C/B/A/S）。</summary>
+        public int[] properGround = [];
+
+        /// <summary>距离适性：短 / 英里 / 中 / 长。协议原值 1–8。</summary>
+        public int[] properDistance = [];
+
+        /// <summary>跑法适性：逃 / 先 / 差 / 追。协议原值 1–8。</summary>
+        public int[] properStyle = [];
+
         public int skillPt;//技能点
         public int skillScore;//已买技能的分数
         public int totalHints; // 总共Hint等级
@@ -154,6 +194,15 @@ namespace SendGameStatusPlugin
         /// 本局累计花掉的技能点（购买技能等导致的 pt 减少，由 EventLogger 逐次累计）。
         /// </summary>
         public int? skillPtSpent;
+
+        /// <summary>
+        /// 本局已捕获到的最近一次玩家动作（请求侧采集，见 <c>ActionLog</c>），
+        /// 与终局帧 <c>actions[]</c> 同口径、只透传协议原值。<c>turn</c> 是动作发生的回合，
+        /// 消费端据此判断「本回合已选」（<c>== turn</c>）或「上一回合选择」（<c>== turn - 1</c>）；
+        /// 事件选择完成后回合可能已推进，故插件不按回合硬过滤。
+        /// 本局尚未捕获到动作（或该帧是 load 冷启动）时为 null，不输出。
+        /// </summary>
+        public PlayerActionFrame? lastAction;
 
         /// <summary>
         /// 当前育成 ID（single_mode_chara_id）。
@@ -313,6 +362,19 @@ namespace SendGameStatusPlugin
                 ScoreUtils.ReviseOver1200(@event.data.chara_info.max_guts) ,
                 ScoreUtils.ReviseOver1200(@event.data.chara_info.max_wiz) ,
             };
+
+            // 适性三类共 10 项，协议原值 1–8（G/F/E/D/C/B/A/S），已含事件提升后的最终值。
+            properGround = [@event.data.chara_info.proper_ground_turf, @event.data.chara_info.proper_ground_dirt];
+            properDistance =
+            [
+                @event.data.chara_info.proper_distance_short, @event.data.chara_info.proper_distance_mile,
+                @event.data.chara_info.proper_distance_middle, @event.data.chara_info.proper_distance_long,
+            ];
+            properStyle =
+            [
+                @event.data.chara_info.proper_running_style_nige, @event.data.chara_info.proper_running_style_senko,
+                @event.data.chara_info.proper_running_style_sashi, @event.data.chara_info.proper_running_style_oikomi,
+            ];
 
             failureRateBias = 0;
             // 全量状态原值透传：只做「过滤非正值 / 去重」，不做语义分类，顺序沿用协议。
@@ -566,6 +628,10 @@ namespace SendGameStatusPlugin
                     story = known;
                 break;
             }
+
+            // 请求侧先于响应侧派发：本帧写出时，刚才这一击的动作已在 ActionLog 里。
+            // 读档帧（同一局）不清空动作表，故中途加载时可能是更早回合的动作，靠 turn 判。
+            lastAction = ActionLog.PeekLast();
         }
 
         /// <summary>

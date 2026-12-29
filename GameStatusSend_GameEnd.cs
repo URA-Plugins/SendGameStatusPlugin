@@ -335,6 +335,47 @@ internal static class ActionLog
     }
 
     /// <summary>
+    /// 本局最近一条玩家动作（只读，不清空、不动 <see cref="TakeSnapshot"/> 的落盘语义）。
+    /// 过滤口径与终局落盘一致：单选项自动事件丢弃，选项数未知的保留；
+    /// 事件选择的选项数来自响应侧观察，帧写出时若已观察过就会被正确判掉。
+    /// 本局尚未捕获到任何动作时返回 null。
+    /// </summary>
+    public static PlayerActionFrame? PeekLast()
+    {
+        lock (Gate)
+        {
+            for (var i = Actions.Count - 1; i >= 0; i--)
+            {
+                if (IsAutomaticEvent(Actions[i]))
+                    continue;
+                return ToFrame(Actions[i]);
+            }
+            return null;
+        }
+    }
+
+    /// <summary>把内存里的展平动作映射成固定字段的帧对象（协议原值，无关字段为 null）。</summary>
+    static PlayerActionFrame ToFrame(Dictionary<string, object?> action)
+    {
+        int? Int(string key)
+            => action.TryGetValue(key, out var value) && value is int number ? number : null;
+
+        return new PlayerActionFrame
+        {
+            turn = Int("turn") ?? 0,
+            endpoint = action.TryGetValue("endpoint", out var endpoint) && endpoint is string name ? name : "",
+            commandType = Int("command_type"),
+            commandId = Int("command_id"),
+            commandGroupId = Int("command_group_id"),
+            selectId = Int("select_id"),
+            currentVital = Int("current_vital"),
+            programId = Int("program_id"),
+            eventId = Int("event_id"),
+            choiceNumber = Int("choice_number"),
+        };
+    }
+
+    /// <summary>
     /// 「单选项自动事件」判据：整局见过的最大选项数 ≤ 1，客户端无需玩家选择即发
     /// <c>choice_number=0</c>。查不到选项数的 <c>event_id</c> 一律保留——
     /// 宁可漏过滤，也不误删真实选择（多选项事件里玩家选第 0 项是合法动作）。

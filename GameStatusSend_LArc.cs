@@ -136,7 +136,7 @@ namespace SendGameStatusPlugin
 
         public GameStatusSend_LArc(Gallop.SingleModeArcCheckEventResponse @event)
         {
-            var round = EventLogger.Current;
+            var round = GameStatusOutput.RoundFor(@event.data.chara_info.single_mode_chara_id);
 
             if ((@event.data.unchecked_event_array != null && @event.data.unchecked_event_array.Length > 0) || @event.data.race_start_info != null) return;
 

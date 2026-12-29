@@ -74,8 +74,9 @@ internal static class GamePack
             foreach (var path in Directory.EnumerateFiles(GameStatusOutput.PluginDataDirectory, "*.json"))
             {
                 var match = TurnFilePattern.Match(Path.GetFileName(path));
-                if (match.Success)
-                    ids.Add(long.Parse(match.Groups[1].Value));
+                // 旧版 game0 帧可能来自不同育成，无法据此重建局包。
+                if (match.Success && int.TryParse(match.Groups[1].Value, out var id) && id > 0)
+                    ids.Add(id);
             }
 
             return ids.Where(id => !File.Exists(CompletePackPath(id))).OrderBy(id => id).ToList();
@@ -100,8 +101,10 @@ internal static class GamePack
     {
         public int schema = 1;
         /// <summary>本局育成 ID，供合并旧包时校验同一局</summary>
+        [JsonProperty(Required = Required.Always)]
         public long charaId;
         /// <summary>本局是否正常打完；false = 切局 / 启动遗留收口的不完整局</summary>
+        [JsonProperty(Required = Required.Always)]
         public bool complete;
         /// <summary>打包来源：normal_end / switched / stale</summary>
         public string? reason;
@@ -256,6 +259,9 @@ internal static class GamePack
     public static bool PackGame(long charaId, bool complete, string reason,
         IEnumerable<(int turn, long at)> loads, int finalTurn = 0)
     {
+        if (charaId <= 0)
+            return false;
+
         lock (GameStatusOutput.WriteGate)
         {
             try

@@ -23,8 +23,8 @@ public class GameEndPayload
     public required int[] fiveStatusLimit;       // 已 ReviseOver1200
     public int skillPt;                 // 点技能前的剩余技能点
     public int totalHints;              // 总 Hint 等级（skill_tips_array 各项 level 之和）
-    public int skillPtSpent;            // 本局累计花掉的技能点（EventLogger 统计）
-    public required int[] inheritGains;          // 两次继承的属性增量（按继承顺序）
+    public int? skillPtSpent;           // 本局累计花掉的技能点（EventLogger 统计）
+    public int[]? inheritGains;         // 两次继承的属性增量（按继承顺序）
 
     // 玩家实际动作（整局一次落盘，与终局数据同帧）。契约见 README：
     // 动作段结构版本；消费端靠它区分带采集的新帧与历史老帧，当前为 1。
@@ -48,7 +48,7 @@ public class GameStatusSend_GameEnd
 
     public GameStatusSend_GameEnd(SingleModeChara charaInfo)
     {
-        var round = EventLogger.Current;
+        var round = GameStatusOutput.RoundFor(charaInfo.single_mode_chara_id);
         payload = new GameEndPayload
         {
             scenarioId = charaInfo.scenario_id,
@@ -76,8 +76,8 @@ public class GameStatusSend_GameEnd
             ],
             skillPt = charaInfo.skill_point,
             totalHints = (charaInfo.skill_tips_array ?? []).Sum(tip => tip.level),
-            skillPtSpent = round.SkillPtSpent,
-            inheritGains = round.InheritStats.ToArray(),
+            skillPtSpent = round.SingleModeCharaId > 0 ? round.SkillPtSpent : null,
+            inheritGains = round.SingleModeCharaId > 0 ? round.InheritStats.ToArray() : null,
             actionSchemaVersion = 1,
             actions = ActionLog.Snapshot()
         };

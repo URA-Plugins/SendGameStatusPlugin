@@ -1,3 +1,4 @@
+using EventLoggerPlugin;
 using Newtonsoft.Json;
 
 namespace SendGameStatusPlugin;
@@ -24,18 +25,24 @@ internal static class GameStatusOutput
     public static void Configure(string pluginDataDirectory)
         => PluginDataDirectory = pluginDataDirectory;
 
-    public static void WritePluginData(object payload, int turn)
+    // 同剧本、同回合也可能属于另一局。只有当前育成的统计可以进入回合或终局数据。
+    internal static EventLoggerRoundSnapshot RoundFor(int charaId)
     {
-        // 兜底收口：任何回合帧都要先过局边界，覆盖 start / check_event / load 之外的路径。
-        GamePackBoundary.ObserveGame(GetSingleModeCharaId(payload));
-        lock (WriteGate)
-        {
-            Write(PluginDataDirectory, payload, turn);
-        }
+        var round = EventLogger.Current;
+        return charaId > 0 && round.SingleModeCharaId == charaId ? round : EventLoggerRoundSnapshot.Empty;
     }
 
-    public static void WriteScenarioData(object payload, int turn)
-        => WritePluginData(payload, turn);
+    public static void WriteScenarioData(object payload, int turn, int charaId)
+    {
+        if (charaId <= 0)
+            return;
+
+        GamePackBoundary.ObserveGame(charaId);
+        lock (WriteGate)
+        {
+            Write(PluginDataDirectory, payload, turn, charaId);
+        }
+    }
 
     /// <summary>
     /// 终局帧专用输出：game{charaId}_finalScore.json，按育成 ID 区分不同局。
@@ -56,10 +63,9 @@ internal static class GameStatusOutput
     internal static string FrameName(long charaId, int turn, int sequence)
         => sequence > 1 ? $"game{charaId}_turn{turn}_{sequence}.json" : $"game{charaId}_turn{turn}.json";
 
-    static void Write(string directory, object payload, int turn)
+    static void Write(string directory, object payload, int turn, int charaId)
     {
         Directory.CreateDirectory(directory);
-        var charaId = GetSingleModeCharaId(payload);
         string turnPath;
         do
         {
@@ -98,15 +104,6 @@ internal static class GameStatusOutput
         TurnSequence[key] = n;
         return n;
     }
-
-    /// <summary>
-    /// 从 payload 的 baseGame.single_mode_chara_id 取育成 ID。
-    /// 要求 payload 实现 IHasBaseGame；不实现时返回 0。
-    /// </summary>
-    static long GetSingleModeCharaId(object payload)
-        => payload is IHasBaseGame { baseGame: { } baseGame }
-            ? baseGame.single_mode_chara_id
-            : 0;
 
     static void WriteAtomically(string path, string contents)
     {

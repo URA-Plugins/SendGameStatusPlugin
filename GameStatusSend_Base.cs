@@ -141,7 +141,7 @@ namespace SendGameStatusPlugin
         /// 每次继承事件获得的属性增量，按继承发生顺序（对应 EventLogger 快照的 InheritStats；
         /// 继承的技能点增量未在 EventLogger 公共快照中暴露，故不含 pt 部分）。
         /// </summary>
-        public int[] inheritGains;
+        public int[]? inheritGains;
 
         /// <summary>
         /// 每次继承事件带来的五维上限增量，按继承发生顺序，逐项对应 <c>fiveStatusLimit</c> 的五维。
@@ -153,7 +153,7 @@ namespace SendGameStatusPlugin
         /// <summary>
         /// 本局累计花掉的技能点（购买技能等导致的 pt 减少，由 EventLogger 逐次累计）。
         /// </summary>
-        public int skillPtSpent;
+        public int? skillPtSpent;
 
         /// <summary>
         /// 当前育成 ID（single_mode_chara_id）。
@@ -223,12 +223,12 @@ namespace SendGameStatusPlugin
         }
 
         public GameStatusSend_Base(Gallop.SingleModeMechaCheckEventResponse @event)
-            : this(CheckEventContext.From(@event), EventLogger.Current)
+            : this(CheckEventContext.From(@event), GameStatusOutput.RoundFor(@event.data.chara_info.single_mode_chara_id))
         {
         }
 
         public GameStatusSend_Base(Gallop.SingleModeOnsenCheckEventResponse @event)
-            : this(CheckEventContext.From(@event), EventLogger.Current)
+            : this(CheckEventContext.From(@event), GameStatusOutput.RoundFor(@event.data.chara_info.single_mode_chara_id))
         {
         }
 
@@ -289,11 +289,12 @@ namespace SendGameStatusPlugin
 
             // keyEvents 与 inheritGains：story_id 与属性增量均保持原值，不做回合数换算
             keyEvents = round.KeyEvents.ToArray();
-            inheritGains = round.InheritStats.ToArray();
             inheritLimitGains = round.InheritLimitGains.Select(x => x.ToArray()).ToArray();
-
-            // 本局累计花掉的技能点
-            skillPtSpent = round.SkillPtSpent;
+            if (round.SingleModeCharaId > 0)
+            {
+                inheritGains = round.InheritStats.ToArray();
+                skillPtSpent = round.SkillPtSpent;
+            }
 
             fiveStatus = new int[]
             {
@@ -638,7 +639,7 @@ namespace SendGameStatusPlugin
             {
                 return;
             }
-            GameStatusOutput.WriteScenarioData(this, turn);
+            GameStatusOutput.WriteScenarioData(this, turn, single_mode_chara_id);
         }
     }
 }

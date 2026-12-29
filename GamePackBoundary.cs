@@ -54,6 +54,7 @@ internal static class GamePackBoundary
                 previous = activeGameId;
                 previousLoads = LoadLog.Snapshot(previous);
                 activeGameId = charaId;
+                LegacyGames.Remove(charaId);
                 sweep = [.. LegacyGames];
                 LegacyGames.Clear();
             }

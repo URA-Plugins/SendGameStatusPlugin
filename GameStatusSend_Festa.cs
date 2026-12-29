@@ -74,7 +74,7 @@ namespace SendGameStatusPlugin
         public FestaPersonFrame[] persons = [];
     }
 
-    public class GameStatusSend_Festa : IHasBaseGame
+    public class GameStatusSend_Festa
     {
         /// <summary>骏大祭的友人卡：SSR 吾妻 / R 吾妻。</summary>
         static readonly int[] FriendCardIds = [30323, 10149];
@@ -85,7 +85,7 @@ namespace SendGameStatusPlugin
         internal GameStatusSend_Festa(FestaResponse data, FestaTurn snapshot)
         {
             var chara = data.CharaInfo!;
-            baseGame = new GameStatusSend_Base<PersonBase>(data, EventLogger.Current);
+            baseGame = new GameStatusSend_Base<PersonBase>(data, GameStatusOutput.RoundFor(chara.single_mode_chara_id));
             baseGame.scenarioId = (int)ScenarioType.Festa;
             ApplyPersonDistribution(snapshot);
             ApplyPersonCharaIds(chara);
@@ -351,7 +351,7 @@ namespace SendGameStatusPlugin
             {
                 return;
             }
-            GameStatusOutput.WriteScenarioData(this, baseGame.turn);
+            GameStatusOutput.WriteScenarioData(this, baseGame.turn, baseGame.single_mode_chara_id);
         }
     }
 }

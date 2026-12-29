@@ -158,7 +158,7 @@ public partial class SendGameStatusPlugin : IPlugin
             return ValueTask.CompletedTask;
 
         var charaId = chara.single_mode_chara_id;
-        GamePackBoundary.ObserveGame(charaId);
+        // finish 可能迟到，只结算响应明确指定的局，不影响正在记录的另一局。
         var loads = LoadLog.Snapshot(charaId);
         var turn = Math.Max(0, chara.turn - 1);
         GamePack.PackGame(charaId, complete: true, GamePack.ReasonNormalEnd, loads, turn);

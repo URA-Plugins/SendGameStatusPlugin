@@ -133,14 +133,14 @@ namespace SendGameStatusPlugin
         }
     }
 
-    public class GameStatusSend_Ramen : IHasBaseGame
+    public class GameStatusSend_Ramen
     {
         public GameStatusSend_Base<PersonBase> baseGame { get; set; }
         public RamenStatus? ramen;
 
         internal GameStatusSend_Ramen(SingleModeRamenCheckEventResponse @event, bool hasRamenState)
         {
-            var round = EventLogger.Current;
+            var round = GameStatusOutput.RoundFor(@event.data.chara_info.single_mode_chara_id);
             baseGame = new GameStatusSend_Base<PersonBase>(@event, round);
             baseGame.scenarioId = 14;
             if (@event.data.ramen_data_set != null)
@@ -196,7 +196,7 @@ namespace SendGameStatusPlugin
             {
                 return;
             }
-            GameStatusOutput.WriteScenarioData(this, baseGame.turn);
+            GameStatusOutput.WriteScenarioData(this, baseGame.turn, baseGame.single_mode_chara_id);
         }
     }
 }

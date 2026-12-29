@@ -109,9 +109,12 @@ namespace SendGameStatusPlugin
             }
         };
 
+        readonly int singleModeCharaId;
+
         public GameStatusSend_Legend(Gallop.SingleModeLegendCheckEventResponse @event)
         {
-            var round = EventLogger.Current;
+            singleModeCharaId = @event.data.chara_info.single_mode_chara_id;
+            var round = GameStatusOutput.RoundFor(@event.data.chara_info.single_mode_chara_id);
             islegal = true;
             scenarioId = 10;
             protocolVersion = "250405";
@@ -529,7 +532,7 @@ namespace SendGameStatusPlugin
             {
                 return;
             }
-            GameStatusOutput.WriteScenarioData(this, turn);
+            GameStatusOutput.WriteScenarioData(this, turn, singleModeCharaId);
         }
         public static int GetCommandInfoStage_legend(SingleModeLegendCheckEventResponse @event)
         {

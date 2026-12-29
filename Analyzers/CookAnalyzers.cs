@@ -15,7 +15,7 @@ public partial class SendGameStatusPlugin
 
         var gameStatusToSend = new GameStatusSend_Cook(response);
         if (gameStatusToSend.islegal)
-            GameStatusOutput.WriteScenarioData(gameStatusToSend, gameStatusToSend.turn);
+            GameStatusOutput.WriteScenarioData(gameStatusToSend, gameStatusToSend.turn, data.chara_info.single_mode_chara_id);
         return ValueTask.CompletedTask;
     }
 
@@ -28,7 +28,7 @@ public partial class SendGameStatusPlugin
 
         var gameStatusToSend = new GameStatusSend_Cook(response);
         if (gameStatusToSend.islegal)
-            GameStatusOutput.WriteScenarioData(gameStatusToSend, gameStatusToSend.turn);
+            GameStatusOutput.WriteScenarioData(gameStatusToSend, gameStatusToSend.turn, data.chara_info.single_mode_chara_id);
         return ValueTask.CompletedTask;
     }
 }

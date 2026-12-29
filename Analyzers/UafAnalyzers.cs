@@ -14,7 +14,7 @@ public partial class SendGameStatusPlugin
             return ValueTask.CompletedTask;
 
         var gameStatusToSend = new GameStatusSend_UAF(response);
-        GameStatusOutput.WriteScenarioData(gameStatusToSend, gameStatusToSend.turn);
+        GameStatusOutput.WriteScenarioData(gameStatusToSend, gameStatusToSend.turn, data.chara_info.single_mode_chara_id);
         return ValueTask.CompletedTask;
     }
 
@@ -26,7 +26,7 @@ public partial class SendGameStatusPlugin
             return ValueTask.CompletedTask;
 
         var gameStatusToSend = new GameStatusSend_UAF(response);
-        GameStatusOutput.WriteScenarioData(gameStatusToSend, gameStatusToSend.turn);
+        GameStatusOutput.WriteScenarioData(gameStatusToSend, gameStatusToSend.turn, data.chara_info.single_mode_chara_id);
         return ValueTask.CompletedTask;
     }
 }

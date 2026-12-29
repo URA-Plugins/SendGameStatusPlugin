@@ -1,7 +1,12 @@
+using EventLoggerPlugin;
 using Newtonsoft.Json;
 
 namespace SendGameStatusPlugin;
 
+/// <summary>
+/// 回合帧写出：thisTurn.json 与 game{id}_turn{N}[_{k}].json。
+/// 局包归档与跨插件采集在 <see cref="GamePack"/>。
+/// </summary>
 internal static class GameStatusOutput
 {
     static readonly JsonSerializerSettings Settings = new()
@@ -9,7 +14,7 @@ internal static class GameStatusOutput
         NullValueHandling = NullValueHandling.Ignore
     };
 
-    static readonly object WriteGate = new();
+    internal static readonly object WriteGate = new();
 
     // 同一 (charaId, turn) 的重复调用计数器；按 (charaId, turn) 复合 key 累计 N。
     // 进程内有效，不跨插件重载保留。
@@ -20,27 +25,53 @@ internal static class GameStatusOutput
     public static void Configure(string pluginDataDirectory)
         => PluginDataDirectory = pluginDataDirectory;
 
-    public static void WritePluginData(object payload, int turn)
+    // 同剧本、同回合也可能属于另一局。只有当前育成的统计可以进入回合或终局数据。
+    internal static EventLoggerRoundSnapshot RoundFor(int charaId)
     {
+        var round = EventLogger.Current;
+        return charaId > 0 && round.SingleModeCharaId == charaId ? round : EventLoggerRoundSnapshot.Empty;
+    }
+
+    public static void WriteScenarioData(object payload, int turn, int charaId)
+    {
+        if (charaId <= 0)
+            return;
+
+        GamePackBoundary.ObserveGame(charaId);
         lock (WriteGate)
         {
-            Write(PluginDataDirectory, payload, turn);
+            Write(PluginDataDirectory, payload, turn, charaId);
         }
     }
 
-    public static void WriteScenarioData(object payload, int turn)
-        => WritePluginData(payload, turn);
+    /// <summary>
+    /// 终局帧专用输出：game{charaId}_finalScore.json，按育成 ID 区分不同局。
+    /// 不写 thisTurn.json、不参与回合序号计数——终局帧不进决策链路。
+    /// 帧内同时携带整局玩家动作（actions），与终局数据一次原子落盘。
+    /// 局包在 finish 端点收口（见 <see cref="GamePack.PackGame"/>）。
+    /// </summary>
+    public static void WriteFinalScore(object payload, long charaId)
+    {
+        lock (WriteGate)
+        {
+            Directory.CreateDirectory(PluginDataDirectory);
+            var json = JsonConvert.SerializeObject(payload, Formatting.Indented, Settings);
+            WriteAtomically(Path.Combine(PluginDataDirectory, $"game{charaId}_finalScore.json"), json);
+        }
+    }
 
-    static void Write(string directory, object payload, int turn)
+    internal static string FrameName(long charaId, int turn, int sequence)
+        => sequence > 1 ? $"game{charaId}_turn{turn}_{sequence}.json" : $"game{charaId}_turn{turn}.json";
+
+    static void Write(string directory, object payload, int turn, int charaId)
     {
         Directory.CreateDirectory(directory);
-        var charaId = GetSingleModeCharaId(payload);
-        var sequence = NextSequence(charaId, turn);
-
-        var fileName = sequence > 1
-            ? $"game{charaId}_turn{turn}_{sequence}.json"
-            : $"game{charaId}_turn{turn}.json";
-        var turnPath = Path.Combine(directory, fileName);
+        string turnPath;
+        do
+        {
+            turnPath = Path.Combine(directory, FrameName(charaId, turn, NextSequence(charaId, turn)));
+        }
+        while (File.Exists(turnPath));
         var currentTurnPath = Path.Combine(directory, "thisTurn.json");
 
         Exception? lastException = null;
@@ -74,18 +105,9 @@ internal static class GameStatusOutput
         return n;
     }
 
-    /// <summary>
-    /// 从 payload 的 <c>baseGame.single_mode_chara_id</c> 取育成 ID。
-    /// 要求 payload 实现 IHasBaseGame；不实现时返回 0。
-    /// </summary>
-    static long GetSingleModeCharaId(object payload)
-        => payload is IHasBaseGame { baseGame: { } baseGame }
-            ? baseGame.single_mode_chara_id
-            : 0;
-
     static void WriteAtomically(string path, string contents)
     {
-        var temporaryPath = $"{path}.tmp";
+        var temporaryPath = path + ".tmp";
         File.WriteAllText(temporaryPath, contents);
         File.Move(temporaryPath, path, true);
     }

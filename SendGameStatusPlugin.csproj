@@ -5,15 +5,15 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>2026.10.31</Version>
+    <Version>2026.12.3</Version>
 
     <PluginInternalName>SendGameStatusPlugin</PluginInternalName>
     <PluginDisplayName>向AI发送游戏信息</PluginDisplayName>
     <PluginAuthor>UmaAi Team</PluginAuthor>
-    <PluginDescription>如果AI程序没打开就没任何作用</PluginDescription>
-    <PluginChangelog>新增拉面杯状态发送；修复响应来源、缺少主页数据时的处理和未试吃状态值；按育成 ID、回合及序号保存输出；同步可选插件依赖；更新 EventLoggerPlugin 与 RamenScenarioAnalyzer 源码依赖。</PluginChangelog>
+    <PluginDescription>输出本地 AI 可读取的育成状态，并按育成 ID 归档回合、动作与终局记录。</PluginDescription>
+    <PluginChangelog>新增骏大祭状态和训练数据，补充技能提示、状态与继承记录。按育成 ID 保存终局和动作，切局及启动遗留生成分段包，续玩完成时合并。归档回读验证后仅清理已收录且未变化的原件。</PluginChangelog>
     <PluginRepositoryUrl>https://github.com/URA-Plugins/SendGameStatusPlugin</PluginRepositoryUrl>
-    <PluginDependencies>EventLoggerPlugin,RamenScenarioAnalyzer</PluginDependencies>
+    <PluginDependencies>EventLoggerPlugin,RamenScenarioAnalyzer,FestaScenarioAnalyzer</PluginDependencies>
   </PropertyGroup>
 
   <ItemGroup>
@@ -21,6 +21,9 @@
       <Private>False</Private>
     </ProjectReference>
     <ProjectReference Include="deps\RamenScenarioAnalyzer\RamenScenarioAnalyzer.csproj">
+      <Private>False</Private>
+    </ProjectReference>
+    <ProjectReference Include="deps\FestaScenarioAnalyzer\FestaScenarioAnalyzer.csproj">
       <Private>False</Private>
     </ProjectReference>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />

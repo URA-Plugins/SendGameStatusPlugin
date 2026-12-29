@@ -114,7 +114,7 @@ namespace SendGameStatusPlugin
 
         public GameStatusSend_Onsen(Gallop.SingleModeOnsenCheckEventResponse @event)
         {
-            var round = EventLogger.Current;
+            var round = GameStatusOutput.RoundFor(@event.data.chara_info.single_mode_chara_id);
             baseGame = new GameStatusSend_Base<PersonBase>(@event, round);
             baseGame.scenarioId = 12;
             onsen = new OnsenStatus(@event, round.VitalSpent);
@@ -126,7 +126,7 @@ namespace SendGameStatusPlugin
             {
                 return;
             }
-            GameStatusOutput.WriteScenarioData(this, baseGame.turn);
+            GameStatusOutput.WriteScenarioData(this, baseGame.turn, baseGame.single_mode_chara_id);
         }
     }
 }

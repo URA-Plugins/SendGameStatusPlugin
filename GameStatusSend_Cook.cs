@@ -96,7 +96,7 @@ namespace SendGameStatusPlugin
 
         public GameStatusSend_Cook(Gallop.SingleModeCookCheckEventResponse @event)
         {
-            var round = EventLogger.Current;
+            var round = GameStatusOutput.RoundFor(@event.data.chara_info.single_mode_chara_id);
             islegal = false;
             if ((@event.data.unchecked_event_array != null && @event.data.unchecked_event_array.Length > 0)) return;
             if ((@event.data.chara_info.playing_state != 1))

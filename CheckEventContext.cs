@@ -17,7 +17,7 @@ internal sealed class CheckEventContext
 
     public static CheckEventContext From(SingleModeRamenCheckEventResponse response) => new(new(response.data));
 
-    public static CheckEventContext From(SingleModeFestaCheckEventResponse response) => new(new(response.data));
+    public static CheckEventContext From(FestaResponse response) => new(new(response));
 }
 
 internal sealed class CheckEventData
@@ -25,7 +25,7 @@ internal sealed class CheckEventData
     public SingleModeChara chara_info { get; }
     public SingleModeHomeInfo home_info { get; }
     public SingleModeEventInfo[] unchecked_event_array { get; }
-    public SingleRaceStartInfo race_start_info { get; }
+    public SingleRaceStartInfo? race_start_info { get; }
 
     public CheckEventData(SingleModeMechaCheckEventResponse.CommonResponse data)
     {
@@ -51,11 +51,11 @@ internal sealed class CheckEventData
         race_start_info = data.race_start_info;
     }
 
-    public CheckEventData(SingleModeFestaCheckEventResponse.CommonResponse data)
+    public CheckEventData(FestaResponse data)
     {
-        chara_info = data.chara_info;
-        home_info = data.home_info;
-        unchecked_event_array = data.unchecked_event_array;
-        race_start_info = data.race_start_info;
+        chara_info = data.CharaInfo!;
+        home_info = data.HomeInfo!;
+        unchecked_event_array = data.UncheckedEventArray ?? [];
+        race_start_info = data.RaceStartInfo;
     }
 }

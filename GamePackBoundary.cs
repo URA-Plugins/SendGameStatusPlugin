@@ -18,12 +18,6 @@ internal static class GamePackBoundary
     // 当前正在写的局；0 表示尚未观测到（刚启动 / 刚重载）。
     static long activeGameId;
 
-    /// <summary>当前活动局；0 表示尚未观测到（finish 响应缺育成 ID 时兜底用）。</summary>
-    public static long ActiveGameId
-    {
-        get { lock (Gate) return activeGameId; }
-    }
-
     /// <summary>插件初始化：登记遗留局，不打包（等确定活动局再收口）</summary>
     public static void Initialize()
     {
@@ -84,13 +78,6 @@ internal static class GamePackBoundary
             CloseGame(charaId_, GamePack.ReasonStale, LoadLog.Snapshot(charaId_));
     }
 
-    /// <summary>把一局收口成不完整包并清理散帧；已归档的局直接跳过</summary>
     static void CloseGame(long charaId, string reason, IEnumerable<(int turn, long at)> loads)
-    {
-        if (GamePack.GamePackExists(charaId))
-            return;
-
-        if (GamePack.PackGame(charaId, complete: false, reason, loads))
-            GamePack.CleanupFrames(charaId);
-    }
+        => GamePack.PackGame(charaId, complete: false, reason, loads);
 }

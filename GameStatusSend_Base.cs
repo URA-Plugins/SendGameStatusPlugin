@@ -179,7 +179,7 @@ namespace SendGameStatusPlugin
         /// 事件效果表收录时附带的效果数据（含选项效果）；未收录或表未加载时为 null，不输出。
         /// 是否发送由 <see cref="storyId"/> 决定，与本字段无关。
         /// </summary>
-        public Story story;
+        public Story? story;
 
         /// <summary>
         /// 基于本实例的 <see cref="source"/> / <see cref="playing_state"/> / <see cref="storyId"/> 字段
@@ -247,7 +247,7 @@ namespace SendGameStatusPlugin
         }
 
         internal GameStatusSend_Base(
-            Gallop.SingleModeFestaCheckEventResponse @event,
+            FestaResponse @event,
             EventLoggerRoundSnapshot round)
             : this(CheckEventContext.From(@event), round)
         {
@@ -382,7 +382,12 @@ namespace SendGameStatusPlugin
 
             var trainLevelClickNumEvery = 4;
             var turnStat = round.Turns[@event.data.chara_info.turn];
-            if (turnStat == null)
+            if (@event.data.chara_info.scenario_id == (int)ScenarioType.Festa)
+            {
+                // 合宿或稽古可能缺少基础指令。普通训练次数由 EventLogger 按成功结果统计。
+                round.NormalTrainingCounts.CopyTo(trainLevelCount);
+            }
+            else if (turnStat == null)
             {
                 for (var i = 0; i < 5; i++)
                 {
@@ -480,52 +485,32 @@ namespace SendGameStatusPlugin
                 for (var j = 0; j < 5; j++)
                     personDistribution[i, j] = -1;
 
-            foreach (var train in @event.data.home_info.command_info_array)
+            // 骏大祭按演目快照填充训练位及提示，避免同一位置的普通指令与稽古相互覆盖。
+            if (@event.data.chara_info.scenario_id != (int)ScenarioType.Festa)
             {
-                if (!GameGlobal.ToTrainIndex.ContainsKey(train.command_id))//不是正常训练
-                    continue;
-                var trainId = GameGlobal.ToTrainIndex[train.command_id];
-
-                var j = 0;
-                foreach (var p in train.training_partner_array)
-                {
-                    var personIdUmaAi = p == 102 ? 6 : p == 103 ? 7 : p >= 1000 ? 8 : p - 1;
-                    personDistribution[trainId, j] = personIdUmaAi;
-                    j += 1;
-                }
-                foreach (var p in train.tips_event_partner_array)
-                {
-
-                    persons[p - 1].isHint = true;
-                }
-            }
-
-            //计算Lockedtrainid
-            {
-                var istrainlocked = false;
-                var enableidx = -1;
+                var hasLockedTraining = false;
+                var enabledIndex = -1;
                 foreach (var train in @event.data.home_info.command_info_array)
                 {
-                    if (!GameGlobal.ToTrainIndex.ContainsKey(train.command_id))//不是正常训练
+                    if (!GameGlobal.ToTrainIndex.TryGetValue(train.command_id, out var trainId))
                         continue;
-                    if (train.is_enable != 1)
-                    {
-                        istrainlocked = true;
-                    }
+                    if (train.is_enable == 1)
+                        enabledIndex = train.command_id % 10;
                     else
+                        hasLockedTraining = true;
+
+                    var j = 0;
+                    foreach (var p in train.training_partner_array)
                     {
-                        enableidx = Convert.ToInt32(train.command_id) % 10;
+                        var personIdUmaAi = p == 102 ? 6 : p == 103 ? 7 : p >= 1000 ? 8 : p - 1;
+                        personDistribution[trainId, j] = personIdUmaAi;
+                        j += 1;
                     }
+                    foreach (var p in train.tips_event_partner_array)
+                        persons[p - 1].isHint = true;
                 }
 
-                if (istrainlocked)
-                {
-                    lockedTrainingId = enableidx;
-                }
-                else
-                {
-                    lockedTrainingId = -1;
-                }
+                lockedTrainingId = hasLockedTraining ? enabledIndex : -1;
             }
 
             friend_stage = 0;

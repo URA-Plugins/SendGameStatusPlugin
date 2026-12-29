@@ -24,6 +24,7 @@ public partial class SendGameStatusPlugin : IPlugin
         pluginContext = context;
         GameStatusOutput.Configure(Path.Combine("PluginData", "SendGameStatusPlugin"));
         // 上一进程遗留的散帧先只登记、不打包：等确定「活动局不是它」时才收口。
+        GamePack.EventLoggerAvailable = context.IsPluginAvailable("EventLoggerPlugin");
         GamePackBoundary.Initialize();
 
         // Legend 维持原 priority=2 注册。
@@ -147,21 +148,20 @@ public partial class SendGameStatusPlugin : IPlugin
     /// <summary>
     /// 正常结束收口：finish 端点打完整局包。
     /// 打包时收集回合帧、终局帧、ai-decision、EventLogger 连续事件快照与
-    /// SkillTips 技能建议交接文件；归档成功才清理散帧。
+    /// SkillTips 技能建议交接文件。局包内容验证通过后只清理与归档完全一致的源文件。
     /// </summary>
     static ValueTask AnalyzeFinish(SingleModeFinishResponse response)
     {
         var chara = response.data?.single_mode_finish_common?.chara_info;
-        var charaId = chara?.single_mode_chara_id ?? GamePackBoundary.ActiveGameId;
-        if (charaId <= 0)
+        // 无法确认育成 ID 时不能结束另一局或清理其散帧。
+        if (chara is null || chara.single_mode_chara_id <= 0)
             return ValueTask.CompletedTask;
 
+        var charaId = chara.single_mode_chara_id;
         GamePackBoundary.ObserveGame(charaId);
         var loads = LoadLog.Snapshot(charaId);
-        var turn = chara is null ? 77 : Math.Max(0, chara.turn - 1);
-        var review = GamePack.BuildReview(charaId, turn, loads, complete: true, GamePack.ReasonNormalEnd);
-        if (GamePack.PackGame(charaId, complete: true, GamePack.ReasonNormalEnd, loads, review))
-            GamePack.CleanupFrames(charaId);
+        var turn = Math.Max(0, chara.turn - 1);
+        GamePack.PackGame(charaId, complete: true, GamePack.ReasonNormalEnd, loads, turn);
         return ValueTask.CompletedTask;
     }
 
@@ -185,7 +185,6 @@ public partial class SendGameStatusPlugin : IPlugin
         EndpointPattern pattern,
         Func<TResponse, ValueTask> handler)
     {
-        ArgumentNullException.ThrowIfNull(pattern);
         ArgumentNullException.ThrowIfNull(handler);
 
         var context = pluginContext

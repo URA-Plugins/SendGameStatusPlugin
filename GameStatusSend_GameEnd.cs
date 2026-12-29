@@ -19,12 +19,12 @@ public class GameEndPayload
     public int turn;                    // 0 基，与 thisTurn.json 同口径
     public int state;                   // chara_info.state（2/3 = 育成结束态）
     public int playing_state;
-    public int[] fiveStatus;            // 已 ReviseOver1200
-    public int[] fiveStatusLimit;       // 已 ReviseOver1200
+    public required int[] fiveStatus;            // 已 ReviseOver1200
+    public required int[] fiveStatusLimit;       // 已 ReviseOver1200
     public int skillPt;                 // 点技能前的剩余技能点
     public int totalHints;              // 总 Hint 等级（skill_tips_array 各项 level 之和）
     public int skillPtSpent;            // 本局累计花掉的技能点（EventLogger 统计）
-    public int[] inheritGains;          // 两次继承的属性增量（按继承顺序）
+    public required int[] inheritGains;          // 两次继承的属性增量（按继承顺序）
 
     // 玩家实际动作（整局一次落盘，与终局数据同帧）。契约见 README：
     // 动作段结构版本；消费端靠它区分带采集的新帧与历史老帧，当前为 1。
@@ -79,7 +79,7 @@ public class GameStatusSend_GameEnd
             skillPtSpent = round.SkillPtSpent,
             inheritGains = round.InheritStats.ToArray(),
             actionSchemaVersion = 1,
-            actions = ActionLog.TakeSnapshot()
+            actions = ActionLog.Snapshot()
         };
     }
 
@@ -127,6 +127,7 @@ public partial class SendGameStatusPlugin
             // 必须排在 ActionLog / LoadLog 的 ObserveGame 之前——那里会清掉上一局的读档时间线。
             GamePackBoundary.ObserveGame(charaInfo.single_mode_chara_id);
             ActionLog.ObserveGame(charaInfo.single_mode_chara_id);
+            LoadLog.ObserveGame(charaInfo.single_mode_chara_id);
             // 读档时间线：load 响应本身不写回合帧，只记下「回合 + 时间」，供复盘分段。
             if (isLoad)
                 LoadLog.Record(charaInfo.single_mode_chara_id, charaInfo.turn - 1);
@@ -135,7 +136,8 @@ public partial class SendGameStatusPlugin
         // 待处理事件列表里的 choice_array 是选项数的唯一可靠来源，顺手喂给动作表。
         ActionLog.ObserveEvents(uncheckedEvents);
 
-        if (charaInfo is null || charaInfo.state is not (2 or 3)
+        if (charaInfo is null || charaInfo.single_mode_chara_id <= 0
+            || !GamePack.EventLoggerAvailable || charaInfo.state is not (2 or 3)
             || (uncheckedEvents?.Length ?? 0) != 0)
             return ValueTask.CompletedTask;
 
@@ -144,14 +146,16 @@ public partial class SendGameStatusPlugin
             if (FinalScoreWritten.Contains(charaInfo.single_mode_chara_id))
                 return ValueTask.CompletedTask;
 
-            // 玩家可能在终局画面反复重载：已归档（zip 在位）就不再重写终局帧、不重打。
-            if (GamePack.GamePackExists(charaInfo.single_mode_chara_id))
+            // 续玩的不完整包仍需终局帧，跨进程重载已有终局帧则保留第一次的技能点。
+            if (File.Exists(GamePack.FinalScorePath(charaInfo.single_mode_chara_id))
+                || GamePack.HasCompletePack(charaInfo.single_mode_chara_id))
             {
                 FinalScoreWritten.Add(charaInfo.single_mode_chara_id);
                 return ValueTask.CompletedTask;
             }
 
             WriteGameEnd(charaInfo);
+            ActionLog.Clear();
             FinalScoreWritten.Add(charaInfo.single_mode_chara_id);
         }
 
@@ -191,7 +195,6 @@ internal static class LoadLog
     /// <summary>记一次读档（`turn` 0 基）</summary>
     public static void Record(long charaId, int turn)
     {
-        ObserveGame(charaId);
         lock (Gate)
         {
             if (CurrentGameId != charaId)
@@ -306,10 +309,10 @@ internal static class ActionLog
     }
 
     /// <summary>
-    /// 终局帧取快照；取走即清空，避免结算画面的后续请求残留到下一局。
+    /// 终局帧取快照。仅在成功写入后清空，写入失败可重试。
     /// 落盘前丢弃「无玩家可选」的自动事件（见 <see cref="IsAutomaticEvent"/>）。
     /// </summary>
-    public static List<Dictionary<string, object?>> TakeSnapshot()
+    public static List<Dictionary<string, object?>> Snapshot()
     {
         lock (Gate)
         {
@@ -317,11 +320,17 @@ internal static class ActionLog
             foreach (var action in Actions)
                 if (!IsAutomaticEvent(action))
                     snapshot.Add(action);
+            return snapshot;
+        }
+    }
 
+    public static void Clear()
+    {
+        lock (Gate)
+        {
             Actions.Clear();
             SeenRequestIds.Clear();
             MaxChoiceCount.Clear();
-            return snapshot;
         }
     }
 

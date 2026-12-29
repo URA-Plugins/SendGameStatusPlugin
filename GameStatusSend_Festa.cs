@@ -80,40 +80,23 @@ namespace SendGameStatusPlugin
         static readonly int[] FriendCardIds = [30323, 10149];
 
         public GameStatusSend_Base<PersonBase> baseGame { get; set; }
-        public FestaFrame? festa;
+        public FestaFrame festa;
 
-        internal GameStatusSend_Festa(SingleModeFestaCheckEventResponse @event)
+        internal GameStatusSend_Festa(FestaResponse data, FestaTurn snapshot)
         {
-            var round = EventLogger.Current;
-            var chara = @event.data.chara_info;
-
-            baseGame = new GameStatusSend_Base<PersonBase>(@event, round);
+            var chara = data.CharaInfo!;
+            baseGame = new GameStatusSend_Base<PersonBase>(data, EventLogger.Current);
             baseGame.scenarioId = (int)ScenarioType.Festa;
-
-            // 快照必须与当前帧同源：演出位、教诲与担当都来自同一份 festa_data_set，
-            // 错帧会把上一回合的演目状态拼进来，直接判成不发。
-            var snapshot = FestaScenarioState.Snapshot();
-            if (snapshot is null
-                || snapshot.CharaId != chara.single_mode_chara_id
-                || snapshot.Turn != chara.turn)
-            {
-                baseGame.islegal = false;
-                return;
-            }
-
-            ApplyTrainLevelCounts(round);
             ApplyPersonDistribution(snapshot);
             ApplyPersonCharaIds(chara);
             ApplyFriendStage(chara);
-            ApplyTraining(@event.data.home_info, @event.data.festa_data_set);
-
+            ApplyTraining(data.HomeInfo, data.FestaDataSet);
             festa = BuildFrame(snapshot, chara);
         }
 
         /// <summary>
         /// 填充通用段的 <c>training</c>：逐条可训练指令给出「下层 / 上层」两块 7 项增量。
-        /// 直接遍历协议而非按 5 个训练位展开，这样稽古（5101–5105）、转成（601–605）
-        /// 以及以后剧本新增的训练项都能原样落进来，映射由 AI 端自己做。
+        /// 保留指令 ID，以区分基础训练、合宿训练（601–605）和演目稽古（5101–5105）。
         /// </summary>
         void ApplyTraining(SingleModeHomeInfo? home, SingleModeFestaDataSet? data)
         {
@@ -164,18 +147,6 @@ namespace SendGameStatusPlugin
         }
 
         /// <summary>
-        /// 骏大祭的 <c>trainLevelCount</c> 直接取 EventLogger 累计的成功普通训练次数。
-        /// 通用段按 <c>4×(level−1)</c> 折算会让「等级内余数」恒为 0，AI 会误判「离下一级还差整整 4 次」。
-        /// 稽古（5101–5105）与训练失败都不进普通次数，口径见 EventLogger <c>RecordFestaCommand</c>。
-        /// </summary>
-        void ApplyTrainLevelCounts(EventLoggerRoundSnapshot round)
-        {
-            var counts = round.NormalTrainingCounts;
-            for (var i = 0; i < 5; i++)
-                baseGame.trainLevelCount[i] = i < counts.Length ? counts[i] : 0;
-        }
-
-        /// <summary>
         /// 通用段的 <c>personDistribution</c> 依赖 <c>GameGlobal.ToTrainIndex</c>，而该表没有
         /// 稽古指令 5101–5105，骏大祭会整条丢掉训练位；<c>lockedTrainingId</c> 又按
         /// <c>command_id % 10</c> 计算，对 5101 之类的 id 无意义。故一律以快照为准重建，
@@ -184,10 +155,6 @@ namespace SendGameStatusPlugin
         /// </summary>
         void ApplyPersonDistribution(FestaTurn snapshot)
         {
-            for (var i = 0; i < 5; i++)
-                for (var j = 0; j < 5; j++)
-                    baseGame.personDistribution[i, j] = -1;
-
             foreach (var training in snapshot.Training)
             {
                 if (training.Index is < 0 or > 4)
@@ -197,6 +164,8 @@ namespace SendGameStatusPlugin
                 {
                     if (slot >= 5)
                         break;
+                    if (partner.IsHint && partner.TargetId is >= 1 and <= 6)
+                        baseGame.persons[partner.TargetId - 1].isHint = true;
                     baseGame.personDistribution[training.Index, slot] = ToUmaAiPersonId(partner.TargetId);
                     slot += 1;
                 }
@@ -262,7 +231,7 @@ namespace SendGameStatusPlugin
                 .GroupBy(x => x.position)
                 .ToDictionary(x => x.Key, x => x.First().support_card_id);
 
-            var trainLevelTotal = TrainLevelsFromProtocol(chara);
+            var trainLevelTotal = new int[5];
             var trustedLevel = new bool[5];
             var kensan = new bool[5];
 
@@ -273,7 +242,7 @@ namespace SendGameStatusPlugin
                 kensan[training.Index] = training.UpperTraining;
 
                 // 稽古项的 level 恒 1，是稽古自身等级，与训练位等级无关，不参与。
-                if (training.CommandId is >= 5101 and <= 5105)
+                if (training.IsActTraining)
                     continue;
                 trainLevelTotal[training.Index] = training.Level;
                 trustedLevel[training.Index] = true;
@@ -323,26 +292,6 @@ namespace SendGameStatusPlugin
             };
         }
 
-        /// <summary>
-        /// 逐训练位取协议等级，<b>只认基础训练项</b>（101–106 等）。稽古 5101–5105 的 level
-        /// 恒为 1、是稽古自身等级，与训练位等级不是同一量纲，直接跳过，绝不拿来填位。
-        /// 拿不到基础项的位保持 <c>0</c>（本帧无有效值），由消费端自行判未知，不做任何推算。
-        /// </summary>
-        static int[] TrainLevelsFromProtocol(SingleModeChara chara)
-        {
-            var result = new int[5];
-            foreach (var info in chara.training_level_info_array ?? [])
-            {
-                if (info.command_id is >= 5101 and <= 5105)
-                    continue;
-
-                var index = GameGlobal.ToTrainIndex.GetValueOrDefault(info.command_id, -1);
-                if (index is >= 0 and <= 4)
-                    result[index] = info.level;
-            }
-            return result;
-        }
-
         // 训练位等级基准：只有 load / command 帧的协议值可信（load 是整局快照，数据更全）。
         // 合宿与终盘只能稽古，协议不回基础项，这些帧缺失的位用最近一次观测值补齐；
         // 事件 / 结算帧协议把基础项填成默认 1、不可信，仍发 0。
@@ -352,9 +301,6 @@ namespace SendGameStatusPlugin
 
         internal void ApplyLevelBaseline(string? source)
         {
-            if (festa is null)
-                return;
-
             var authoritative = source is "command" or "load";
             lock (LevelBaselineGate)
             {

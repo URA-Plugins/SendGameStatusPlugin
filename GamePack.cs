@@ -1,7 +1,8 @@
 using System.IO.Compression;
 using System.Reflection;
 using System.Text.RegularExpressions;
-using EventLoggerPlugin;
+using System.Runtime.CompilerServices;
+using System.Text;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -11,7 +12,7 @@ namespace SendGameStatusPlugin;
 /// 局包归档：局边界收口、跨插件数据采集与打包。
 /// 正常结束由 finish 端点触发（complete=true，包名 game{id}.zip）；
 /// 切局 / 启动遗留打不完整包（game{id}_part.zip）。包内除回合帧、终局帧、
-/// ai-decision 外，还收录 EventLogger 的连续事件内存快照与
+/// ai-decision 外，还收录 EventLogger 的单局事件快照与
 /// SkillTipsResponseAnalyzer 的技能建议交接文件。
 /// </summary>
 internal static class GamePack
@@ -30,7 +31,7 @@ internal static class GamePack
         NullValueHandling = NullValueHandling.Ignore
     };
 
-    static readonly object WriteGate = new();
+    public static bool EventLoggerAvailable { get; set; }
 
     static readonly Regex TurnFilePattern =
         new(@"^game(\d+)_turn(\d+)(?:_(\d+))?\.json$", RegexOptions.Compiled);
@@ -50,27 +51,21 @@ internal static class GamePack
     static string LegacyGamePackPath(long charaId)
         => Path.Combine(GameStatusOutput.PluginDataDirectory, "records", $"game{charaId}.zip");
 
-    /// <summary>本局是否已归档（完整包、_part 包或旧 records 位置存在即算）</summary>
-    public static bool GamePackExists(long charaId)
-        => ExistingPackPath(charaId) is not null;
-
-    /// <summary>已存在的局包路径（完整包 → _part → 旧 records）</summary>
-    static string? ExistingPackPath(long charaId)
+    public static bool HasCompletePack(long charaId)
     {
-        var complete = CompletePackPath(charaId);
-        if (File.Exists(complete))
-            return complete;
-        var part = PartPackPath(charaId);
-        if (File.Exists(part))
-            return part;
-        var legacy = LegacyGamePackPath(charaId);
-        return File.Exists(legacy) ? legacy : null;
+        var path = CompletePackPath(charaId);
+        if (!File.Exists(path))
+            return File.Exists(LegacyGamePackPath(charaId));
+
+        // 老版本只在正常结束时归档，包中没有元数据。_part 文件不能阻止续玩写终局。
+        using var archive = ZipFile.OpenRead(path);
+        return ReadMeta(archive, charaId)?.complete ?? true;
     }
 
     /// <summary>目录里「有回合帧、没完整包」的育成 ID（插件启动时登记遗留局用，不打包）</summary>
     public static IReadOnlyList<long> UnpackedGames()
     {
-        lock (WriteGate)
+        lock (GameStatusOutput.WriteGate)
         {
             if (!Directory.Exists(GameStatusOutput.PluginDataDirectory))
                 return [];
@@ -94,7 +89,7 @@ internal static class GamePack
         public bool events;
         /// <summary>是否收录 game{id}_skillplan.json</summary>
         public bool skillPlan;
-        /// <summary>events 来源：current（当前局快照）/ last（上一局封存快照）</summary>
+        /// <summary>events 来源：EventLogger 的 card_event.json。</summary>
         public string? eventsSource;
     }
 
@@ -216,13 +211,8 @@ internal static class GamePack
             return review;
         }
 
-        var turns = frames.Select(frame => frame.turn).Distinct().OrderBy(turn => turn).ToArray();
-        review.startTurn = turns[0];
-        review.endTurn = turns[^1];
-        review.frameCount = frames.Count;
-        review.missingTurns = Enumerable.Range(review.startTurn, review.endTurn - review.startTurn + 1)
-            .Except(turns).Take(200).ToArray();
-        review.midEntry = turns[0] > 0 || !ReadIsFullGame(frames.OrderBy(frame => frame.turn).First().path);
+        SetCoverage(review, frames.Select(frame => frame.turn));
+        review.midEntry = review.startTurn > 0 || !ReadIsFullGame(frames[0].path);
         review.firstCapturedAt = frames.Min(frame => frame.mtime);
         review.lastCapturedAt = frames.Max(frame => frame.mtime);
         var aiPath = AiDecisionPath(charaId);
@@ -250,296 +240,227 @@ internal static class GamePack
         return review;
     }
 
-    /// <summary>
-    /// 打包本局。完整局（finish 收口）写 game{id}.zip，不完整局写 game{id}_part.zip。
-    /// 已完整归档的局不重打；_part 包在本局随后正常打完时并入重建，成功后删除。
-    /// 成功与否由调用方决定是否清理散帧。
-    /// </summary>
-    /// <param name="complete">本局是否正常打完</param>
-    /// <param name="reason">打包来源，见 ReasonNormalEnd 等常量</param>
-    /// <param name="loads">读档时间线；切局时必须传清空前的快照</param>
-    /// <param name="review">已有的局级摘要（终局帧里那份）；为 null 时按磁盘帧现算</param>
-    public static bool PackGame(
-        long charaId,
-        bool complete,
-        string reason,
-        IEnumerable<(int turn, long at)>? loads = null,
-        ReviewMeta? review = null)
+    static void SetCoverage(ReviewMeta review, IEnumerable<int> frameTurns)
     {
-        lock (WriteGate)
+        var frames = frameTurns.ToArray();
+        if (frames.Length == 0)
+            return;
+        review.startTurn = frames.Min();
+        review.endTurn = frames.Max();
+        review.frameCount = frames.Length;
+        review.missingTurns = Enumerable.Range(review.startTurn, review.endTurn - review.startTurn + 1)
+            .Except(frames).Take(200).ToArray();
+    }
+
+    /// <summary>正常结束写完整包。切局和启动遗留写分段包，后续可继续合并。</summary>
+    public static bool PackGame(long charaId, bool complete, string reason,
+        IEnumerable<(int turn, long at)> loads, int finalTurn = 0)
+    {
+        lock (GameStatusOutput.WriteGate)
         {
-            var completePath = CompletePackPath(charaId);
-            var partPath = PartPackPath(charaId);
-            var hasComplete = File.Exists(completePath);
-            string? mergeSource = null;
-
-            if (!complete)
-            {
-                // 不完整局：已经归档过（完整或 _part）就不再重打。
-                if (hasComplete || File.Exists(partPath))
-                    return false;
-            }
-            else if (hasComplete)
-            {
-                var archived = ReadPackMeta(completePath);
-                // 没有 pack.json 的是历史包（当年只在正常结束时打），按完整处理，不重打。
-                if (archived?.Value<bool?>("complete") ?? true)
-                    return false;
-                mergeSource = completePath;
-            }
-
-            // 同局先切局（_part）后正常打完：旧 _part 条目并入完整包。
-            if (complete && File.Exists(partPath))
-                mergeSource = partPath;
-
-            var target = complete ? completePath : partPath;
-
-            var diskEntries = TurnFiles(charaId).Select(frame => frame.path).ToList();
-            var finalPath = FinalScorePath(charaId);
-            var hasFinal = File.Exists(finalPath);
-            if (hasFinal)
-                diskEntries.Add(finalPath);
-            var aiPath = AiDecisionPath(charaId);
-            if (File.Exists(aiPath))
-                diskEntries.Add(aiPath);
-
-            var events = ResolveEvents(charaId);
-            var skillPlan = ReadSkillPlan(charaId);
-
-            if (mergeSource is null && diskEntries.Count == 0 && events is null && skillPlan is null)
-                return false;
-
-            var partial = target + ".partial";
             try
             {
-                var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var sections = new PackSections();
-                using (var archive = ZipFile.Open(partial, ZipArchiveMode.Create))
-                {
-                    if (mergeSource is not null)
-                        CopyPackEntries(mergeSource, archive, written);
-
-                    foreach (var path in diskEntries)
-                    {
-                        var name = Path.GetFileName(path);
-                        if (!written.Add(name))
-                            continue;
-                        archive.CreateEntryFromFile(path, name, CompressionLevel.Optimal);
-                    }
-
-                    if (events is { } eventSource)
-                    {
-                        WriteJsonEntry(archive, $"game{charaId}_events.json", eventSource.Run, written);
-                        sections.events = true;
-                        sections.eventsSource = eventSource.Source;
-                    }
-
-                    if (skillPlan is { } plan)
-                        WriteTextEntry(archive, $"game{charaId}_skillplan.json", plan.Text, written);
-
-                    sections.skillPlan = skillPlan is not null;
-
-                    WritePackMeta(archive, charaId, written, complete, reason, hasFinal,
-                        mergeSource is not null, loads, review, sections);
-                }
-                File.Move(partial, target, true);
-                if (complete)
-                    TryDelete(partPath);
-                if (skillPlan is { } archivedPlan)
-                    TryDelete(archivedPlan.Path);
-                return true;
+                return WritePack(charaId, complete, reason, loads, finalTurn);
             }
-            catch (Exception exception)
+            catch (Exception error)
             {
-                TryLogPackFailure(charaId, exception);
-                TryDelete(partial);
+                LogFailure(charaId, error);
                 return false;
             }
         }
     }
 
-    /// <summary>EventLogger 连续事件快照：当前局优先，切局后回退上一局封存快照。</summary>
-    static (CardEventLogRun Run, string Source)? ResolveEvents(long charaId)
+    static bool WritePack(long charaId, bool complete, string reason,
+        IEnumerable<(int turn, long at)> loads, int finalTurn)
     {
-        var current = EventLoggerPlugin.EventLogger.CurrentRun;
-        if (current is not null && current.runId == charaId)
-            return (current, "current");
-        var last = EventLoggerPlugin.EventLogger.LastRun;
-        if (last is not null && last.runId == charaId)
-            return (last, "last");
-        return null;
-    }
+        var fullPath = CompletePackPath(charaId);
+        var partPath = PartPackPath(charaId);
+        if (HasCompletePack(charaId))
+            return false;
 
-    /// <summary>
-    /// 读 SkillTips 交接文件（PluginData/SkillTipsResponseAnalyzer/game{id}.json）。
-    /// 校验 charaId 后才收录；打包成功后删除。
-    /// </summary>
-    static (string Text, string Path)? ReadSkillPlan(long charaId)
-    {
-        var path = Path.Combine(SkillTipsDirectory, $"game{charaId}.json");
-        try
+        var target = complete ? fullPath : partPath;
+        var entries = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        var cleanup = new Dictionary<string, byte[]>();
+        var review = BuildReview(charaId, finalTurn, loads, complete, reason);
+        var metaName = $"game{charaId}_pack.json";
+        var eventsName = $"game{charaId}_events.json";
+        var skillName = $"game{charaId}_skillplan.json";
+        var finalPath = FinalScorePath(charaId);
+        var aiPath = AiDecisionPath(charaId);
+
+        // 老版本可能在 .zip 中标记 complete=false。正常结束时将它与 _part 一起收录。
+        foreach (var path in new[] { fullPath, partPath })
         {
             if (!File.Exists(path))
-                return null;
-            var text = File.ReadAllText(path);
-            var root = JObject.Parse(text);
-            if (root.Value<long?>("charaId") is not { } id || id != charaId)
-                return null;
-            return (text, path);
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>把旧包条目原样搬进新包（同名条目留给磁盘帧覆盖），pack.json 不搬（稍后按本次结果重写）</summary>
-    static void CopyPackEntries(string sourcePath, ZipArchive target, HashSet<string> written)
-    {
-        using var source = ZipFile.OpenRead(sourcePath);
-        foreach (var entry in source.Entries)
-        {
-            if (entry.FullName.EndsWith("_pack.json", StringComparison.OrdinalIgnoreCase))
                 continue;
-            if (!written.Add(entry.FullName))
-                continue;
+            if (!complete && path == fullPath)
+                return false;
 
-            var copy = target.CreateEntry(entry.FullName, CompressionLevel.Optimal);
-            using var reader = entry.Open();
-            using var writer = copy.Open();
-            reader.CopyTo(writer);
-        }
-    }
+            var bytes = File.ReadAllBytes(path);
+            using var archive = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read);
+            var old = ReadMeta(archive, charaId);
+            if (old is not { complete: false })
+                throw new InvalidDataException($"无法确认待合并的局包 {path} 属于育成 {charaId} 且未完成。");
 
-    /// <summary>
-    /// 写包内 game{id}_pack.json：本次打包的完整度标记。
-    /// 回合相关字段按「包内实际回合帧名」重算，合并重建时也以最终包内容为准。
-    /// </summary>
-    static void WritePackMeta(
-        ZipArchive archive,
-        long charaId,
-        IReadOnlyCollection<string> entryNames,
-        bool complete,
-        string reason,
-        bool hasFinalFrame,
-        bool merged,
-        IEnumerable<(int turn, long at)>? loads,
-        ReviewMeta? review,
-        PackSections sections)
-    {
-        var frames = entryNames
-            .Select(name => TurnFilePattern.Match(name))
-            .Where(match => match.Success)
-            .Select(match => int.Parse(match.Groups[2].Value))
-            .ToArray();
-        var turns = frames.Distinct().OrderBy(turn => turn).ToArray();
-
-        var meta = review ?? BuildReview(charaId, turns.Length > 0 ? turns[^1] : 0, loads ?? [], complete, reason);
-        meta.charaId = charaId;
-        meta.complete = complete;
-        meta.reason = reason;
-        meta.hasFinalFrame = hasFinalFrame;
-        meta.merged = merged;
-        meta.entryCount = entryNames.Count;
-        meta.packedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        meta.sections = sections;
-        if (turns.Length > 0)
-        {
-            meta.startTurn = turns[0];
-            meta.endTurn = turns[^1];
-            meta.frameCount = frames.Length;
-            meta.missingTurns = Enumerable.Range(turns[0], turns[^1] - turns[0] + 1)
-                .Except(turns).Take(200).ToArray();
-        }
-
-        var entry = archive.CreateEntry($"game{charaId}_pack.json");
-        using var writer = new StreamWriter(entry.Open());
-        writer.Write(JsonConvert.SerializeObject(meta, Formatting.Indented, Settings));
-    }
-
-    /// <summary>读旧包里的 pack.json；没有该条目或解析失败返回 null（按「历史完整包」处理）</summary>
-    static JObject? ReadPackMeta(string packPath)
-    {
-        try
-        {
-            using var archive = ZipFile.OpenRead(packPath);
+            review.merged = true;
+            review.loads.InsertRange(0, old.loads);
+            if (old.firstCapturedAt > 0 && (review.firstCapturedAt == 0 || old.firstCapturedAt < review.firstCapturedAt))
+            {
+                review.firstCapturedAt = old.firstCapturedAt;
+                review.midEntry = old.midEntry;
+            }
+            review.lastCapturedAt = Math.Max(review.lastCapturedAt, old.lastCapturedAt);
+            review.ai ??= old.ai;
             foreach (var entry in archive.Entries)
             {
-                if (!entry.FullName.EndsWith("_pack.json", StringComparison.OrdinalIgnoreCase))
+                if (entry.FullName.Equals(metaName, StringComparison.OrdinalIgnoreCase))
                     continue;
-                using var reader = new StreamReader(entry.Open());
-                return JObject.Parse(reader.ReadToEnd());
+                if (!entry.FullName.StartsWith($"game{charaId}_", StringComparison.Ordinal)
+                    || Path.GetFileName(entry.FullName) != entry.FullName)
+                    throw new InvalidDataException($"局包 {path} 中的条目不属于本局：{entry.FullName}");
+                entries.Add(entry.FullName, ReadEntry(entry));
             }
+            if (path != target)
+                cleanup.Add(path, bytes);
         }
-        catch (Exception)
+
+        // 同一回合在重启后可能重新从 1 编号。保留旧帧，新帧按时间顺序继续编号。
+        var lastSequence = new Dictionary<int, int>();
+        foreach (var name in entries.Keys)
         {
-            // 旧包不可读：按历史包处理，不在此时冒险重写
+            var match = TurnFilePattern.Match(name);
+            if (!match.Success)
+                continue;
+            int turn = int.Parse(match.Groups[2].Value);
+            int seq = match.Groups[3].Success ? int.Parse(match.Groups[3].Value) : 1;
+            lastSequence[turn] = Math.Max(seq, lastSequence.GetValueOrDefault(turn));
         }
-        return null;
-    }
 
-    static void WriteJsonEntry(ZipArchive archive, string name, object value, HashSet<string> written)
-    {
-        if (!written.Add(name))
-            return;
-        var entry = archive.CreateEntry(name, CompressionLevel.Optimal);
-        using var writer = new StreamWriter(entry.Open());
-        writer.Write(JsonConvert.SerializeObject(value, Formatting.Indented));
-    }
-
-    static void WriteTextEntry(ZipArchive archive, string name, string text, HashSet<string> written)
-    {
-        if (!written.Add(name))
-            return;
-        var entry = archive.CreateEntry(name, CompressionLevel.Optimal);
-        using var writer = new StreamWriter(entry.Open());
-        writer.Write(text);
-    }
-
-    /// <summary>
-    /// 归档成功后删除本局回合帧与 ai-decision，保留 thisTurn.json 与终局帧。
-    /// 不完整的局同样清理：那一局已经不会再写帧了。
-    /// </summary>
-    public static int CleanupFrames(long charaId)
-    {
-        lock (WriteGate)
+        foreach (var frame in TurnFiles(charaId))
         {
-            var removed = 0;
-            foreach (var frame in TurnFiles(charaId))
-            {
-                if (TryDelete(frame.path))
-                    removed++;
-            }
-            TryDelete(AiDecisionPath(charaId));
-            return removed;
+            var data = File.ReadAllBytes(frame.path);
+            var seq = Math.Max(Math.Max(1, frame.seq), checked(lastSequence.GetValueOrDefault(frame.turn) + 1));
+            var name = GameStatusOutput.FrameName(charaId, frame.turn, seq);
+            entries.Add(name, data);
+            lastSequence[frame.turn] = seq;
+            cleanup.Add(frame.path, data);
         }
-    }
 
-    static bool TryDelete(string path)
-    {
-        try
+        // 每局只有一份的文件以最新内容为准。清理清单只记录本次实际读入的原件。
+        if (File.Exists(finalPath))
+            entries[Path.GetFileName(finalPath)] = File.ReadAllBytes(finalPath);
+        if (File.Exists(aiPath))
+            entries[Path.GetFileName(aiPath)] = cleanup[aiPath] = File.ReadAllBytes(aiPath);
+        if (EventLoggerAvailable && ReadEvents(charaId) is { } events)
+            entries[eventsName] = events;
+
+        var skillPath = Path.Combine(SkillTipsDirectory, $"game{charaId}.json");
+        if (File.Exists(skillPath))
         {
-            if (File.Exists(path))
-                File.Delete(path);
-            return true;
+            var plan = File.ReadAllBytes(skillPath);
+            using var reader = new StreamReader(new MemoryStream(plan));
+            if (JObject.Parse(reader.ReadToEnd()).Value<long?>("charaId") == charaId)
+                entries[skillName] = cleanup[skillPath] = plan;
         }
-        catch (Exception)
-        {
+
+        if (entries.Count == 0)
             return false;
+        review.merged ??= false;
+        review.hasFinalFrame = entries.ContainsKey(Path.GetFileName(finalPath));
+        review.entryCount = entries.Count;
+        review.packedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        review.sections = new PackSections
+        {
+            events = entries.ContainsKey(eventsName),
+            eventsSource = entries.ContainsKey(eventsName) ? "card_event.json" : null,
+            skillPlan = entries.ContainsKey(skillName)
+        };
+        SetCoverage(review, entries.Keys.Select(name => TurnFilePattern.Match(name))
+            .Where(match => match.Success).Select(match => int.Parse(match.Groups[2].Value)));
+        entries.Add(metaName, JsonBytes(review));
+
+        Directory.CreateDirectory(GameStatusOutput.PluginDataDirectory);
+        var temporary = target + "." + Guid.NewGuid().ToString("N") + ".partial";
+        try
+        {
+            using (var archive = ZipFile.Open(temporary, ZipArchiveMode.Create))
+            {
+                foreach (var (name, bytes) in entries)
+                {
+                    using var output = archive.CreateEntry(name, CompressionLevel.Optimal).Open();
+                    output.Write(bytes);
+                }
+            }
+            using (var archive = ZipFile.OpenRead(temporary))
+            {
+                foreach (var (name, bytes) in entries)
+                    if (archive.GetEntry(name) is not { } entry || !ReadEntry(entry).AsSpan().SequenceEqual(bytes))
+                        throw new InvalidDataException($"局包校验失败：{name}");
+            }
+            File.Move(temporary, target, true);
         }
+        finally
+        {
+            File.Delete(temporary);
+        }
+
+        foreach (var (path, data) in cleanup)
+        {
+            try
+            {
+                if (File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(data))
+                    File.Delete(path);
+            }
+            catch (Exception error)
+            {
+                LogFailure(charaId, error);
+            }
+        }
+        return true;
     }
 
-    static void TryLogPackFailure(long charaId, Exception exception)
+    static byte[] ReadEntry(ZipArchiveEntry entry)
+    {
+        using var stream = entry.Open();
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
+    }
+
+    static ReviewMeta? ReadMeta(ZipArchive archive, long charaId)
+    {
+        var entry = archive.GetEntry($"game{charaId}_pack.json");
+        if (entry is null)
+            return null;
+        using var reader = new StreamReader(entry.Open());
+        var meta = JsonConvert.DeserializeObject<ReviewMeta>(reader.ReadToEnd());
+        if (meta is null || meta.charaId != charaId)
+            throw new InvalidDataException($"局包元数据与育成 {charaId} 不匹配。");
+        return meta;
+    }
+
+    static byte[] JsonBytes(object data)
+        => Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(data, Formatting.Indented, Settings));
+
+    // EventLogger 是可选插件，只有加载它时才解析跨程序集的类型。
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static byte[]? ReadEvents(long charaId)
+    {
+        var run = EventLoggerPlugin.EventLogger.GetCardEventRun(checked((int)charaId));
+        return run is null ? null : JsonBytes(run);
+    }
+
+    static void LogFailure(long charaId, Exception error)
     {
         try
         {
-            File.AppendAllText(
-                Path.Combine(GameStatusOutput.PluginDataDirectory, "pack_failures.log"),
-                $"{DateTimeOffset.UtcNow:O}\t{charaId}\t{exception.GetType().Name}\t{exception.Message}\n");
+            Directory.CreateDirectory(GameStatusOutput.PluginDataDirectory);
+            File.AppendAllText(Path.Combine(GameStatusOutput.PluginDataDirectory, "pack_failures.log"),
+                $"{DateTimeOffset.UtcNow:O}\t{charaId}\t{error}\n");
         }
-        catch (Exception)
+        catch (Exception logError)
         {
-            // 日志失败不影响主流程
+            System.Diagnostics.Trace.TraceError($"育成 {charaId} 局包错误：{error}，日志写入失败：{logError}");
         }
     }
 }

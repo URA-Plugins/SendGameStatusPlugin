@@ -13,7 +13,7 @@ internal static class GameStatusOutput
         NullValueHandling = NullValueHandling.Ignore
     };
 
-    static readonly object WriteGate = new();
+    internal static readonly object WriteGate = new();
 
     // 同一 (charaId, turn) 的重复调用计数器；按 (charaId, turn) 复合 key 累计 N。
     // 进程内有效，不跨插件重载保留。
@@ -53,16 +53,19 @@ internal static class GameStatusOutput
         }
     }
 
+    internal static string FrameName(long charaId, int turn, int sequence)
+        => sequence > 1 ? $"game{charaId}_turn{turn}_{sequence}.json" : $"game{charaId}_turn{turn}.json";
+
     static void Write(string directory, object payload, int turn)
     {
         Directory.CreateDirectory(directory);
         var charaId = GetSingleModeCharaId(payload);
-        var sequence = NextSequence(charaId, turn);
-
-        var fileName = sequence > 1
-            ? $"game{charaId}_turn{turn}_{sequence}.json"
-            : $"game{charaId}_turn{turn}.json";
-        var turnPath = Path.Combine(directory, fileName);
+        string turnPath;
+        do
+        {
+            turnPath = Path.Combine(directory, FrameName(charaId, turn, NextSequence(charaId, turn)));
+        }
+        while (File.Exists(turnPath));
         var currentTurnPath = Path.Combine(directory, "thisTurn.json");
 
         Exception? lastException = null;

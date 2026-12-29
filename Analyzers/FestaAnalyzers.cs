@@ -1,10 +1,11 @@
 using System.Runtime.CompilerServices;
+using FestaScenarioAnalyzer;
 using Gallop;
 
 namespace SendGameStatusPlugin;
 
 /// <summary>
-/// 骏大祭（scenario 15）三类 response（Load / Start / ExecCommand / CheckEvent）的统一中间类型。
+/// 骏大祭（scenario 15）四类 response（Load / Start / ExecCommand / CheckEvent）的统一中间类型。
 /// 各 RegisterAnalyzer 入口先用 FromXxx 工厂映射为此类型，再交给 AnalyzeFesta 统一处理。
 /// </summary>
 public sealed record FestaResponse(
@@ -41,20 +42,20 @@ public sealed record FestaResponse(
 
     public static FestaResponse FromExecCommand(SingleModeFestaExecCommandResponse r)
         => new(
-            CharaInfo: r.data.chara_info,
-            HomeInfo: r.data.home_info,
-            UncheckedEventArray: r.data.unchecked_event_array,
+            CharaInfo: r.data?.chara_info,
+            HomeInfo: r.data?.home_info,
+            UncheckedEventArray: r.data?.unchecked_event_array,
             RaceStartInfo: null,
-            FestaDataSet: r.data.festa_data_set,
+            FestaDataSet: r.data?.festa_data_set,
             Source: "command");
 
     public static FestaResponse FromCheckEvent(SingleModeFestaCheckEventResponse r)
         => new(
-            CharaInfo: r.data.chara_info,
-            HomeInfo: r.data.home_info,
-            UncheckedEventArray: r.data.unchecked_event_array,
-            RaceStartInfo: r.data.race_start_info,
-            FestaDataSet: r.data.festa_data_set,
+            CharaInfo: r.data?.chara_info,
+            HomeInfo: r.data?.home_info,
+            UncheckedEventArray: r.data?.unchecked_event_array,
+            RaceStartInfo: r.data?.race_start_info,
+            FestaDataSet: r.data?.festa_data_set,
             Source: "event");
 }
 
@@ -62,7 +63,8 @@ public partial class SendGameStatusPlugin
 {
     ValueTask AnalyzeFesta(FestaResponse data)
     {
-        if (data.CharaInfo is null || data.HomeInfo?.command_info_array is not { Length: >= 5 }
+        if (data.CharaInfo is null || data.FestaDataSet is null
+            || data.HomeInfo?.command_info_array is not { Length: >= 5 }
             || !pluginContext!.IsPluginAvailable("EventLoggerPlugin")
             || !pluginContext.IsPluginAvailable("FestaScenarioAnalyzer"))
             return ValueTask.CompletedTask;
@@ -73,34 +75,12 @@ public partial class SendGameStatusPlugin
     [MethodImpl(MethodImplOptions.NoInlining)]
     static ValueTask AnalyzeFestaWithDependencies(FestaResponse data)
     {
-        // 反向映射到 CheckEventResponse 形态，复用 GameStatusSend_Festa(CheckEventResponse) 构造。
-        var checkEventResponse = new SingleModeFestaCheckEventResponse
-        {
-            data = new()
-            {
-                chara_info = data.CharaInfo,
-                gain_parameter_info = null,
-                not_up_parameter_info = null,
-                not_down_parameter_info = null,
-                gain_partner_support_effect_array = null,
-                home_info = data.HomeInfo,
-                unchecked_event_array = data.UncheckedEventArray,
-                event_effected_factor_array = null,
-                race_condition_array = null,
-                race_start_info = data.RaceStartInfo,
-                race_running_style = 0,
-                select_index = 0,
-                select_index_info_array = null,
-                festa_data_set = data.FestaDataSet
-            }
-        };
-
-        var send = new GameStatusSend_Festa(checkEventResponse);
-        if (!send.baseGame.islegal || send.festa is null)
+        var snapshot = FestaScenarioState.Snapshot();
+        if (snapshot is null || snapshot.CharaId != data.CharaInfo!.single_mode_chara_id
+            || snapshot.Turn != data.CharaInfo.turn)
             return ValueTask.CompletedTask;
 
-        // base 实例方法：基于自身 source / playing_state / story 与外部 UncheckedEventArray
-        // 解析最终 source；返回 null 表示本帧不发送（中间态、待选事件帧）。
+        var send = new GameStatusSend_Festa(data, snapshot);
         send.baseGame.source = data.Source;
         var finalSource = send.baseGame.ResolveSource(data.UncheckedEventArray);
         if (finalSource is null)

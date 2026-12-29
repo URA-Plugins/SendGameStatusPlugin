@@ -1,55 +1,55 @@
 # SendGameStatusPlugin
 
-将育成回合状态转换为供本机 AI 程序读取的 JSON 文件。当前处理 L'Arc、U.A.F.、大丰食祭、机械、传说、温泉、拉面和骏大祭剧本，状态内容包括回合、基础属性、体力、干劲、技能点、支援卡与训练分布，以及对应剧本的附加数据。
+将育成状态写成 JSON，供本机 AI 程序读取。插件不连接或启动 AI。未运行 AI 时仍可记录育成数据。
 
-## 输入与输出
+## 回合帧
 
-插件读取 UmamusumeResponseAnalyzer 捕获的育成响应，并依赖 EventLoggerPlugin 提供回合记录。只在响应包含可用的育成主页状态时输出；待处理事件、比赛中间状态和重复回合等情况由各剧本分析器决定是否输出。
+`PluginData/SendGameStatusPlugin/thisTurn.json` 保存最近一次状态，`game<育成ID>_turn<回合>.json` 保存历史帧。回合从 0 开始，同一回合的后续帧追加 `_2`、`_3` 等序号。重启后跳过已存在的文件。回合帧和最新状态都通过临时文件替换写入，连续 10 次写入失败会抛出 `IOException`。
 
-JSON 写入 `PluginData/SendGameStatusPlugin/`：`thisTurn.json` 保存最近一次状态，`game<育成ID>_turn<回合>.json` 保存首次输出；同一育成、同一回合的后续输出依次添加 `_2`、`_3` 等序号。回合从 `0` 开始，序号计数仅在进程内保存。文件通过临时文件替换方式写入；连续 10 次写入失败时抛出 `IOException`。
+支持 L'Arc、U.A.F.、大丰食祭、机械、传说、温泉、拉面和骏大祭。各剧本按响应内容和可用的插件决定是否输出。依赖 `EventLoggerPlugin` 的回合数据、终局帧及事件归档需要安装对应版本。
 
-拉面剧本使用 `scenarioId=14`。`baseGame.source` 区分 `load`、`command`、`event` 和 `special`；命令响应的 `playing_state >= 10` 记为 `special`，中间命令状态跳过输出。RamenScenarioAnalyzer 可用时读取其进程内快照补充地区、诀窍基础增量与检查点分数，快照缺失不阻止输出。`last_ramen=-1` 表示尚未品尝。
+- `baseGame` 提供体力、干劲、属性及上限、技能点、支援卡、训练和事件等信息。`charaEffects` 保存去重后的正数状态 ID，`isIll` 只判断疾病。`skillHints` 记录候选技能 ID 和提示等级，数据库不可用或无候选项时省略。
+- 拉面剧本为 `scenarioId=14`。`source` 区分读档 `load`、指令 `command`、待选事件 `event` 和结算等特殊状态 `special`。可读取 RamenScenarioAnalyzer 快照时补充地区、诀窍增量与检查点分数。未品尝时 `last_ramen=-1`。
+- 骏大祭为 `scenarioId=15`，同时需要 EventLoggerPlugin 和 FestaScenarioAnalyzer。只使用育成 ID 和回合都与响应一致的 `FestaScenarioState.Snapshot()`。缺少主页训练数据或有效快照时跳过该帧。
 
-骏大祭剧本使用 `scenarioId=15`，剧本段名为 `festa`。字段尽量原样转发协议，换算留给 matsuri：`acts`（演目 `act_type`/`gauge`/`level`/`need_act_gauge`、教诲 `advice_id` 与转成 `fusion_advice_id`）、`maxActLevel`、`campRemain`、`checkPoints`（`result_type` 原值）、`persons`（担当名单：`target_id` + `actType` + `origin`，`origin` 取 `card`/`friend`/`guest`/`yayoi`/`reporter`；`target_id` 已换算到与 `personDistribution` 相同的编号空间，只发有演目归属的成员（`actType > 0`）。演目归属只有这里能表达，故不进 `baseGame`）、`kensan`（逐训练位追加稽古标记）、`assistSupportLeft`（状态 47 存在时为 `1`，否则 `0`；语义仅为「有无」，**不是剩余次数**——协议不给次数，插件侧也不维护计数器，需要次数时由消费端自行累计）与 `fatigueRecovery`（状态 45）。`trainLevelTotal` 是 5 个训练位的等级（按 速/耐/力/根/智 排序）。只有 `load` / `command` 帧的协议值可信（load 是整局快照，数据更全）：当帧有基础训练项就用当帧值并更新基准，拿不到（合宿期、终盘只能稽古）就用最近一次观测值补齐；事件帧与结算帧（`source=event`/`special`）整组置 0，因为协议在那类响应里把基础项 `level` 填成默认 1、不可信。逐位 `0` 表示整局尚无观测值。稽古 5101–5105 的 `level` 恒为 1、是稽古自身等级，不参与训练位计算。`baseGame.trainLevelCount` 则存 EventLogger 累计的**成功普通训练次数**——两笔账必须分开，否则会把「离下一级还差 4 次」判错。
+### 骏大祭字段
 
-通用段的 `baseGame.training` 给出本回合各训练指令的游戏侧数值，是**协议算好的最终结果**，供 AI 端与自己算的比对：key 为指令 id（`101`–`106`、`601`–`605` 转成、`5101`–`5105` 稽古等剧本专属 id 原样保留，映射交给消费方），每项含 `failureRate` 与 `lower`/`upper` 两个 **7 项定长数组**，顺序与剧本 `training.normal` 基础值一致：速 / 耐 / 力 / 根 / 智 / 技能点 / 体力（负数为消耗）。`lower` 取 `home_info.command_info_array`（游戏里的下层），`upper` 取 `festa_data_set.command_info_array`（剧本加成，游戏里的上层），逐项相加即总增量。数值为协议原值，**未做 1200 衰减**（与 `fiveStatus` 同口径）。只列 `command_type == 1 && is_enable == 1` 的指令，不可训练回合为空对象 `{}`；该字段目前仅骏大祭填充，其余剧本为 `null` 不输出。
+| 字段 | 含义 |
+|---|---|
+| `festa.acts` | 演目类型、进度、等级、升级需求、教诲 ID、转成 ID、友人出行增量 |
+| `maxActLevel`、`campRemain`、`checkPoints` | 演目最高等级、合宿剩余回合、检查点与结果原值 |
+| `kensan`、`assistSupportLeft`、`fatigueRecovery` | 逐训练位追加稽古标记、状态 47 是否生效（0 或 1）、状态 45 是否生效 |
+| `festa.persons` | 有演目归属的成员，含 `targetId`、`actType`、`origin`。来源为 card、friend、guest、yayoi 或 reporter |
+| `baseGame.personDistribution` | 采用快照中的训练位，每位最多 5 人。与 `targetId` 共用编号，支援卡 0～5、理事长 6、记者 7、NPC 保留原 ID。锁定位置为 -1 |
+| `festa.trainLevelTotal` | 按速、耐、力、根、智排列。读档和指令帧以普通训练等级更新本局基准，只有演目稽古时沿用已观测值。没有基准、事件帧及结算帧均填 0 |
+| `baseGame.trainLevelCount` | EventLogger 统计的成功普通训练次数。601～605 按合宿普通训练处理，5101～5105 为演目稽古 |
+| `baseGame.training` | 仅骏大祭输出，以启用的训练指令 ID 为键，无可用指令时为空对象。每项包含失败率和两个七维数组 |
 
-骏大祭的帧依赖 FestaScenarioAnalyzer 的进程内快照（`FestaScenarioState.Snapshot`）：快照的 `CharaId`/`Turn` 与当前响应不一致时整帧跳过，不发出拼接错乱的帧；`change_short_cut`、`finish_claw_crane` 不带 `home_info`，不注册。`personDistribution` 与 `lockedTrainingId` 对骏大祭不可信（`ToTrainIndex` 没有稽古指令 5101–5105），改以快照的训练位参与者重建、锁定位置写 `-1`。人头沿用 BaseGame 的既有约定（卡位 1–6 → 0–5、理事长 102 → 6、记者 103 → 7），**只有 NPC（≥1000）写协议原始 id**，不再压成 `8`，否则身份会丢；每个训练位最多 5 人，超出截断。`baseGame.persons[i].charaId` 由支援卡表补真实角色 id（NPC 的 `target_id` 本身即角色 id）；`festa.persons` 沿用同一套人头编号（卡位 0–5、理事长 6、记者 7、NPC 原始 id），不带 charaId，可以直接用分布里的值来查。
+`training` 的 `lower` 来自主页，`upper` 来自剧本加成。两数组依次为速度、耐力、力量、根性、智力、技能点和体力，保留协议原始增量，体力负数表示消耗。
 
-终局帧：育成结束（`chara_info.state` 为 2 或 3、且无待处理事件）时，另外单独写一份 `game<育成ID>_finalScore.json`（扁平结构，**不写** `thisTurn.json`，同一育成只写第一份）。判据与端点用通用 `single_mode*/check_event`、`single_mode*/load` 注册，全剧本共用。`game<育成ID>_final.json` 是记录器把该帧原文归档进局包时另起的名字，两者不是同一份文件。
+## 终局与玩家动作
 
-终局帧在原有终局字段之外，顶层增加两个字段：
+`single_mode*/check_event` 或 `single_mode*/load` 返回育成结束态（`state` 为 2 或 3）且无待选事件时，写入 `game<育成ID>_finalScore.json`。每局保留首次终局帧，避免购入技能后覆盖原技能点。终局帧不改写 `thisTurn.json`。已存在的分段包不阻止续玩时写终局帧。
 
-- `actionSchemaVersion`：动作段结构版本，当前为 `1`。消费端靠它区分带采集的新帧与历史老帧；历史局包无此字段时读不到动作应回退到状态差推断，不能当作「玩家没动作」。
-- `actions`：玩家实际动作序列，**即使为空也输出 `[]`**。`exec_command` / `check_event` / `race_entry` 三类请求在进程内按到达顺序累积（宿主 `dispatchGate` 串行派发，数组下标即真实点击顺序），只有正常终局才一次性落盘；全程不写中间文件、不进决策链路。
+终局帧含 `actionSchemaVersion=1` 和 `actions`。按到达顺序记录本次进程捕获的 `exec_command`、`check_event` 和 `race_entry` 请求。每项包含零基 `turn`、`endpoint` 和请求公共字段原值，`current_turn` 已换算为 `turn`。RequestId 只用于内存去重。重启或中途读档时，之前的动作可能缺失。
 
-`actions[]` 元素为 `turn`（**0 基**，`= current_turn - 1`，与 `game<育成ID>_turn<回合>.json` 同口径）、`endpoint`（端点尾段短名）加上请求 `xxx_request_common` 的全部 public 字段按协议原名（snake_case）展平，例如 `command_type` / `command_id` / `event_id` / `choice_number` / `program_id`；`current_turn` 已由 `turn` 承载，不重复落盘。只记协议原值，**不做语义分类**（`command_type` 取值表待真机采样后再定）。`RequestId` 只用作进程内去重键，不写入 JSON。`actions` 的语义是「本次插件进程内捕获到的动作序列」：中途加载或断线重连的前半局天然缺失，消费方不得把某回合没有动作解读成玩家没操作。终局帧只写第一份，之后结算画面的请求不再记入。
+单选自动确认和玩家主动选择首项都可能出现 `choice_number=0`。插件从 check_event、load、exec_command 和 continue 的响应中记录同一事件 ID 所见的最大选项数。已知最大值不超过 1 时排除该动作，未知时保留。尚未用实机数据确认所有自动事件都能观察到选项数。
 
-### 单选项自动事件过滤
+## 局包与清理
 
-`check_event` 请求里的 `choice_number=0` 有两种含义：玩家在多选项里主动选了第 0 项，或该事件只有一个选项、客户端自动确认。请求侧只有 `event_id / choice_number`，**无法区分**，因此不能按 `choice_number == 0` 硬过滤（真机 game6310 里 `10002` 出现过 `{0,1,2}`、`10000` 出现过 `{0,1}`，它们的 0 是真实选择）。
+| 时机 | 包名 | 完整性与原因 |
+|---|---|---|
+| 收到带本局育成 ID 的 finish 响应 | `game<育成ID>.zip` | `complete=true`，`normal_end` |
+| 切换到另一局 | `game<育成ID>_part.zip` | `complete=false`，`switched` |
+| 启动时留下的散帧已确认不属于当前局 | `game<育成ID>_part.zip` | `complete=false`，`stale` |
 
-插件从响应侧 `unchecked_event_array[].event_contents_info.choice_array.Length` 收集 `event_id → 选项数`，整局按 `event_id` 取**最大值**（某个 ID 只要见过一次多选项，就永不判成自动事件）；终局 `TakeSnapshot()` 时丢弃「见过的最大选项数 ≤ 1」的 `check_event`。`choice_array` 为 null（协议没给）的 `event_id` 一律**保留**——宁可漏过滤，也不误删真实选择。切局与取快照时清空观察表。
+启动时只登记遗留回合帧，继续原局时不提前归档。插件退出或卸载不打包。已有完整包和旧 `records/` 归档不重打。
 
-观察来源为四个通用响应：`check_event` / `load`（现有终局判据注册里顺带取）以及新增的 `exec_command` / `continue` 两个 wildcard 注册（覆盖「指令或赛程之后弹出一串事件」的串首）。新增注册只喂内存观察表，**不写任何文件、不动 `TurnSequence`、不进决策链路**；各剧本响应的 `unchecked_event_array` 层级一致，通用 DTO 对剧本专属的 `*_data_set` 字段由 `GallopMessagePackFormatter` 跳过未知 key，可安全复用。
+包内保存回合帧、终局帧和存在的 `game<育成ID>_ai-decision.json`。可用时按育成 ID 从 EventLogger 的 `card_event.json` 读取单局事件，写为 `game<育成ID>_events.json`。若 `PluginData/SkillTipsResponseAnalyzer/game<育成ID>.json` 存在且内含相同的 `charaId`，将其收录为 `game<育成ID>_skillplan.json`。
 
-⚠️ **待真机验证**：判定前提是「单选项自动事件确实出现在 `unchecked_event_array` 里」。第一局请对比 `actions` 中 `check_event` 的条数（game6310 改版前为 193 条，其中 160 条 `choice_number=0`、97 个 `event_id` 整局恒为 0）。若过滤后仍接近 193，说明自动事件不进该列表，需换判定源（按 `event_id` 查静态事件表，或退到带误删风险的启发式），**不要**改成按 `choice_number` 硬过滤。
+续玩时校验分段包的育成 ID 和完整性。同回合旧帧保留，新帧按序号追加。终局、事件、AI 标记和技能建议等单份数据使用最新内容。终局帧的 `review` 是写入时的摘要，包内 `game<育成ID>_pack.json` 则按最终条目计算回合范围、帧数、缺失回合、终局帧及跨插件数据是否存在，并记录读档时间线、版本、打包原因和时间。
 
-两个 Rust 消费端的终局帧结构没有 `deny_unknown_fields`，这两个顶层字段会被 serde 静默忽略；记录器以**原文**落盘 `game<育成ID>_final.json` 并打包，因此动作数据自动进入局包，未来复盘直接从顶层读 `actions`。`umaai-rs-ref` 的 `on_final` 目前只接纳 `scenarioId=14`，其他剧本的帧仍留在插件目录，是否放宽属消费端调整范围。
-
-消费端已同步白名单（引擎 `35ba2d5`，认 `game<育成ID>_finalScore.json`）；本插件现在也自行打包，不再依赖外部记录器。
-
-### 复盘数据面（2026-11-14）
-
-- **终局帧新增 `review` 子对象**：`schema / startTurn / endTurn / midEntry / frameCount / missingTurns / firstCapturedAt / lastCapturedAt / loads / pluginVersion / ai`。终局时枚举本局回合帧派生，不单独成文件。
-- **AI 在场标记**：读取同目录的 `game<育成ID>_ai-decision.json`（由 `matsuri-cli online` 在 T77 帧写入，只含最终状态：`firstTurn / lastTurn / expected / rank / mode`），存在则写入 `review.ai`；不存在表示“无 AI 标记”。
-- **局包**：三种局边界都打包 `game<育成ID>.zip`（与帧同目录、**扁平**，不建 `records/`；条目 = 本局回合帧 + 终局帧 + ai-decision + `pack.json`，**不含** `thisTurn.json`）。已完整归档的局不重打；旧 `records/game<id>.zip` 只读兼容。
-- **局边界**：判定只看局号（`single_mode_chara_id`）是否变化——①正常结束（`state` 为 2/3 且无待选事件）→ `complete:true` / `reason:"normal_end"`；②切局（观测到新的育成 ID）→ 上一局 `complete:false` / `reason:"switched"`；③启动遗留（上一进程留下散帧、且首个活动局不是它）→ `complete:false` / `reason:"stale"`。同一局再次出现＝继续录、不打包；插件退出 / 卸载不打包。
-- **包内 `game<id>_pack.json`**：`schema / charaId / complete / reason / hasFinalFrame / merged / startTurn / endTurn / midEntry / frameCount / entryCount / missingTurns / firstCapturedAt / lastCapturedAt / packedAt / loads / pluginVersion / ai`，回合相关字段按包内实际帧名重算。正常结束的终局帧 `review` 与它同源（省掉 `packedAt / entryCount / merged` 这类打包期字段）。旧包不完整、同一局之后正常打完时并入重建（合并前校验育成 ID）；历史包没有 `pack.json` 视为完整，不重打。
-- **清理**：打包成功后删除本局 `game<育成ID>_turn*.json` 与 `ai-decision`，保留 `thisTurn.json` 与终局帧（引擎 `FileChannel` 只消费这两个）；不完整的局同样清理（那一局已经不会再写帧了）。
-- **兼容**：Rust 消费端终局帧结构没有 `deny_unknown_fields`，`review` 段会被旧消费端静默忽略。
-
-插件没有可配置项，也不连接、检测或启动 AI 进程。AI 未运行或未读取这些文件时，插件仍会生成 JSON，但不会产生 AI 计算或回传结果。
+先生成临时 ZIP，回读并逐条核对内容，再替换目标文件。只清理已收录且原件内容未变的回合帧、AI 标记和技能交接文件，合并成功后清理旧分段包。保留 `thisTurn.json`、终局帧和 EventLogger 原始日志。归档失败时保留原件，错误写入 `pack_failures.log`。
 
 ## 构建
 

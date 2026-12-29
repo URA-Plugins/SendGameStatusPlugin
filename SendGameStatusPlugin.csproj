@@ -5,13 +5,13 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>2026.12.3</Version>
+    <Version>2026.12.29</Version>
 
     <PluginInternalName>SendGameStatusPlugin</PluginInternalName>
     <PluginDisplayName>向AI发送游戏信息</PluginDisplayName>
     <PluginAuthor>UmaAi Team</PluginAuthor>
     <PluginDescription>输出本地 AI 可读取的育成状态，并按育成 ID 归档回合、动作与终局记录。</PluginDescription>
-    <PluginChangelog>新增骏大祭状态和训练数据，补充技能提示、状态与继承记录；baseGame 新增三类适性数组（properGround 草/泥、properDistance 短/英里/中/长、properStyle 逃/先/差/追，协议原值 1–8）与最近一次玩家动作 lastAction。局包事件快照改从 EventLogger 内存对象（CurrentRun/LastRun）读取。按育成 ID 保存终局和动作，切局及启动遗留生成分段包，续玩完成时合并。归档回读验证后仅清理已收录且未变化的原件。</PluginChangelog>
+    <PluginChangelog>新增骏大祭状态和训练数据，补充技能提示、状态与继承记录；baseGame 新增三类适性数组（properGround 草/泥、properDistance 短/英里/中/长、properStyle 逃/先/差/追，协议原值 1–8）与最近一次玩家动作 lastAction。局包事件快照改从 EventLogger 内存对象（CurrentRun/LastRun）读取。按育成 ID 保存终局和动作，切局及启动遗留生成分段包，续玩完成时合并。归档回读验证后仅清理已收录且未变化的原件。baseGame 与终局帧新增 inheritStatusPt：每次继承的五维与技能点原始增量（[速, 耐, 力, 根, 智, PT]，无基线该元素为 null），原 inheritGains 保留。</PluginChangelog>
     <PluginRepositoryUrl>https://github.com/URA-Plugins/SendGameStatusPlugin</PluginRepositoryUrl>
     <PluginDependencies>EventLoggerPlugin,RamenScenarioAnalyzer,FestaScenarioAnalyzer</PluginDependencies>
   </PropertyGroup>

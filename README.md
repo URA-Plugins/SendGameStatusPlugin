@@ -8,7 +8,7 @@
 
 支持 L'Arc、U.A.F.、大丰食祭、机械、传说、温泉、拉面和骏大祭。各剧本按响应内容和可用的插件决定是否输出。回合帧按响应中的正数 `single_mode_chara_id` 分局，历史 `game0` 文件不参与归档和清理。
 
-依赖 EventLogger 的回合数据、终局帧及事件归档需要 EventLoggerPlugin 2026.11.20（含 `SingleModeCharaId` 的构建）或更高版本。源码构建使用仓库固定的子模块提交。仅在统计快照与响应的育成 ID 一致时，通用回合数据和终局帧才写入 `skillPtSpent` 和 `inheritGains`，否则省略这两个字段。
+依赖 EventLogger 的回合数据、终局帧及事件归档需要 EventLoggerPlugin 2026.12.29（含 `InheritStatusPt` 快照）或更高版本。源码构建使用仓库固定的子模块提交。仅在统计快照与响应的育成 ID 一致时，通用回合数据和终局帧才写入 `skillPtSpent`、`inheritGains` 和 `inheritStatusPt`，否则省略这些字段。`inheritStatusPt` 按继承顺序与 `inheritGains` 对齐，每项为 `[速, 耐, 力, 根, 智, PT]` 原始增量（不做 1200 以上不减半换算）；该次继承无基线时对应元素为 `null`。
 
 - `baseGame` 提供体力、干劲、属性及上限、技能点、支援卡、训练和事件等信息。`charaEffects` 保存去重后的正数状态 ID，`isIll` 只判断疾病。`skillHints` 记录候选技能 ID 和提示等级，数据库不可用或无候选项时省略。
 - 拉面剧本为 `scenarioId=14`。`source` 区分读档 `load`、指令 `command`、待选事件 `event` 和结算等特殊状态 `special`。可读取 RamenScenarioAnalyzer 快照时补充地区、诀窍增量与检查点分数。未品尝时 `last_ramen=-1`。

@@ -184,6 +184,12 @@ namespace SendGameStatusPlugin
         public int[]? inheritGains;
 
         /// <summary>
+        /// 每次继承事件的五维与技能点原始增量，按继承发生顺序与 <see cref="inheritGains"/> 对齐。
+        /// 每项为 [速, 耐, 力, 根, 智, PT]（协议原值，未做 1200 以上不减半换算）；该次无基线为 null。
+        /// </summary>
+        public int[]?[]? inheritStatusPt;
+
+        /// <summary>
         /// 每次继承事件带来的五维上限增量，按继承发生顺序，逐项对应 <c>fiveStatusLimit</c> 的五维。
         /// 协议原值，未做 1200 以上不减半换算（与 <c>fiveStatusLimit</c> 不同口径）。
         /// 第 2、3 次继承的上限增量是随机的，不能按蓝因子重算，只能取实测量。
@@ -342,6 +348,7 @@ namespace SendGameStatusPlugin
             if (round.SingleModeCharaId > 0)
             {
                 inheritGains = round.InheritStats.ToArray();
+                inheritStatusPt = round.InheritStatusPt.Select(x => x is null ? null : x.ToArray()).ToArray();
                 skillPtSpent = round.SkillPtSpent;
             }
 

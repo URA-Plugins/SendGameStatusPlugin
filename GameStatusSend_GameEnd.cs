@@ -25,6 +25,7 @@ public class GameEndPayload
     public int totalHints;              // 总 Hint 等级（skill_tips_array 各项 level 之和）
     public int? skillPtSpent;           // 本局累计花掉的技能点（EventLogger 统计）
     public int[]? inheritGains;         // 两次继承的属性增量（按继承顺序）
+    public int[]?[]? inheritStatusPt;   // 每次继承的五维与技能点增量（[速, 耐, 力, 根, 智, PT]，五维已还原 1200 以上减半，无基线该元素为 null）
 
     // 玩家实际动作（整局一次落盘，与终局数据同帧）。契约见 README：
     // 动作段结构版本；消费端靠它区分带采集的新帧与历史老帧，当前为 1。
@@ -78,6 +79,9 @@ public class GameStatusSend_GameEnd
             totalHints = (charaInfo.skill_tips_array ?? []).Sum(tip => tip.level),
             skillPtSpent = round.SingleModeCharaId > 0 ? round.SkillPtSpent : null,
             inheritGains = round.SingleModeCharaId > 0 ? round.InheritStats.ToArray() : null,
+            inheritStatusPt = round.SingleModeCharaId > 0
+                ? round.InheritStatusPt.Select(x => x is null ? null : x.ToArray()).ToArray()
+                : null,
             actionSchemaVersion = 1,
             actions = ActionLog.Snapshot()
         };
@@ -332,6 +336,47 @@ internal static class ActionLog
             SeenRequestIds.Clear();
             MaxChoiceCount.Clear();
         }
+    }
+
+    /// <summary>
+    /// 本局最近一条玩家动作（只读，不清空、不动 <see cref="TakeSnapshot"/> 的落盘语义）。
+    /// 过滤口径与终局落盘一致：单选项自动事件丢弃，选项数未知的保留；
+    /// 事件选择的选项数来自响应侧观察，帧写出时若已观察过就会被正确判掉。
+    /// 本局尚未捕获到任何动作时返回 null。
+    /// </summary>
+    public static PlayerActionFrame? PeekLast()
+    {
+        lock (Gate)
+        {
+            for (var i = Actions.Count - 1; i >= 0; i--)
+            {
+                if (IsAutomaticEvent(Actions[i]))
+                    continue;
+                return ToFrame(Actions[i]);
+            }
+            return null;
+        }
+    }
+
+    /// <summary>把内存里的展平动作映射成固定字段的帧对象（协议原值，无关字段为 null）。</summary>
+    static PlayerActionFrame ToFrame(Dictionary<string, object?> action)
+    {
+        int? Int(string key)
+            => action.TryGetValue(key, out var value) && value is int number ? number : null;
+
+        return new PlayerActionFrame
+        {
+            turn = Int("turn") ?? 0,
+            endpoint = action.TryGetValue("endpoint", out var endpoint) && endpoint is string name ? name : "",
+            commandType = Int("command_type"),
+            commandId = Int("command_id"),
+            commandGroupId = Int("command_group_id"),
+            selectId = Int("select_id"),
+            currentVital = Int("current_vital"),
+            programId = Int("program_id"),
+            eventId = Int("event_id"),
+            choiceNumber = Int("choice_number"),
+        };
     }
 
     /// <summary>

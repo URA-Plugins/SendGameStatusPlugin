@@ -90,7 +90,7 @@ internal static class GamePack
         public bool events;
         /// <summary>是否收录 game{id}_skillplan.json</summary>
         public bool skillPlan;
-        /// <summary>events 来源：EventLogger 的 card_event.json。</summary>
+        /// <summary>events 来源：EventLogger 的内存快照（CurrentRun/LastRun）。</summary>
         public string? eventsSource;
     }
 
@@ -378,7 +378,7 @@ internal static class GamePack
         review.sections = new PackSections
         {
             events = entries.ContainsKey(eventsName),
-            eventsSource = entries.ContainsKey(eventsName) ? "card_event.json" : null,
+            eventsSource = entries.ContainsKey(eventsName) ? "EventLogger.CurrentRun/LastRun" : null,
             skillPlan = entries.ContainsKey(skillName)
         };
         SetCoverage(review, entries.Keys.Select(name => TurnFilePattern.Match(name))
@@ -449,6 +449,7 @@ internal static class GamePack
         => Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(data, Formatting.Indented, Settings));
 
     // EventLogger 是可选插件，只有加载它时才解析跨程序集的类型。
+    // 事件快照取自 EventLogger 内存（当前局或上一局），不依赖其落盘文件。
     [MethodImpl(MethodImplOptions.NoInlining)]
     static byte[]? ReadEvents(long charaId)
     {

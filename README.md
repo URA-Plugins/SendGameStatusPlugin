@@ -8,7 +8,7 @@
 
 支持 L'Arc、U.A.F.、大丰食祭、机械、传说、温泉、拉面和骏大祭。各剧本按响应内容和可用的插件决定是否输出。回合帧按响应中的正数 `single_mode_chara_id` 分局，历史 `game0` 文件不参与归档和清理。
 
-依赖 EventLogger 的回合数据、终局帧及事件归档需要 EventLoggerPlugin 2026.11.20（含 `SingleModeCharaId` 的构建）或更高版本。源码构建使用仓库固定的子模块提交。仅在统计快照与响应的育成 ID 一致时，通用回合数据和终局帧才写入 `skillPtSpent` 和 `inheritGains`，否则省略这两个字段。
+依赖 EventLogger 的回合数据、终局帧及事件归档需要 EventLoggerPlugin 2026.12.30（含还原五维后的 `InheritStatusPt` 快照）或更高版本。源码构建使用仓库固定的子模块提交。仅在统计快照与响应的育成 ID 一致时，通用回合数据和终局帧才写入 `skillPtSpent`、`inheritGains` 和 `inheritStatusPt`，否则省略这些字段。`inheritStatusPt` 按继承顺序与 `inheritGains` 对齐，每项为 `[速, 耐, 力, 根, 智, PT]`：五维取继承前后协议表示值各经 `ReviseOver1200` 还原为真实值再作差（1200 以上部分不再减半），PT 直接作差；该次继承无基线时对应元素为 `null`。
 
 - `baseGame` 提供体力、干劲、属性及上限、技能点、支援卡、训练和事件等信息。`charaEffects` 保存去重后的正数状态 ID，`isIll` 只判断疾病。`skillHints` 记录候选技能 ID 和提示等级，数据库不可用或无候选项时省略。
 - 拉面剧本为 `scenarioId=14`。`source` 区分读档 `load`、指令 `command`、待选事件 `event` 和结算等特殊状态 `special`。可读取 RamenScenarioAnalyzer 快照时补充地区、诀窍增量与检查点分数。未品尝时 `last_ramen=-1`。
@@ -47,7 +47,7 @@
 
 启动时只登记遗留回合帧，继续原局时不提前归档。finish 只处理响应指定的育成 ID，重复或迟到的 finish 不触发其他局的切换归档。插件退出或卸载不打包。已有完整包和旧 `records/` 归档不重打。
 
-包内保存回合帧、终局帧和存在的 `game<育成ID>_ai-decision.json`。可用时按育成 ID 从 EventLogger 的 `card_event.json` 读取单局事件，写为 `game<育成ID>_events.json`。若 `PluginData/SkillTipsResponseAnalyzer/game<育成ID>.json` 存在且内含相同的 `charaId`，将其收录为 `game<育成ID>_skillplan.json`。
+包内保存回合帧、终局帧和存在的 `game<育成ID>_ai-decision.json`。可用时按育成 ID 从 EventLogger 的内存快照（`CurrentRun`/`LastRun`）读取单局事件，写为 `game<育成ID>_events.json`。若 `PluginData/SkillTipsResponseAnalyzer/game<育成ID>.json` 存在且内含相同的 `charaId`，将其收录为 `game<育成ID>_skillplan.json`。
 
 续玩时校验分段包的育成 ID 和完整性。同回合旧帧保留，新帧按序号追加。终局、事件、AI 标记和技能建议等单份数据使用最新内容。终局帧的 `review` 是写入时的摘要，包内 `game<育成ID>_pack.json` 则按最终条目计算回合范围、帧数、缺失回合、终局帧及跨插件数据是否存在，并记录读档时间线、版本、打包原因和时间。
 

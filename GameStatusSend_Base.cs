@@ -184,8 +184,8 @@ namespace SendGameStatusPlugin
         public int[]? inheritGains;
 
         /// <summary>
-        /// 每次继承事件的五维与技能点原始增量，按继承发生顺序与 <see cref="inheritGains"/> 对齐。
-        /// 每项为 [速, 耐, 力, 根, 智, PT]（协议原值，未做 1200 以上不减半换算）；该次无基线为 null。
+        /// 每次继承事件的五维与技能点增量，按继承发生顺序与 <see cref="inheritGains"/> 对齐。
+        /// 每项为 [速, 耐, 力, 根, 智, PT]：五维已把协议表示值还原为真实值（1200 以上不再减半），PT 为原始增量；该次无基线为 null。
         /// </summary>
         public int[]?[]? inheritStatusPt;
 
